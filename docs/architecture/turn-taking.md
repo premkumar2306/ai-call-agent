@@ -225,3 +225,27 @@ Each PR: lab before/after against the targets, existing checks green, behaviour 
 2. **A permission rule for running third-party WASM in this session.** The auto-permission check refused running `@jitsi/rnnoise-wasm` and `@echogarden/fvad-wasm` in the lab, even after the owner said to run it. So the VAD and noise-suppression evaluation is not done. Found so far: `@shiguredo/rnnoise-wasm` is a browser-only build that doesn't load in Node or Workers, so `@jitsi/rnnoise-wasm` (Emscripten, 112 kB WASM) is the candidate. The lab has the hook (`RNNOISE=<module> NOISE_LAB_FEATURES=1`), so the owner can also run it locally.
 3. **Real-STT calibration run**: `npm run noise:lab -- --real [--flux]` on the owner's Mac (keys from the repo-root `.env`; about 25 min and about $0.25; see `docs/noisy-room-test.md`). It writes `calibration-real.json` (numbers only) to fit the emulator, plus 5–10 noisy-room phone calls before and after.
 4. **CI**: `noise:lab` needs `apt-get install espeak-ng` on the CI runner (about 10 s).
+
+## 8. PR A result (engine + migration, lab-verified, field-pending)
+
+`worker/src/services/turn-taking/engine.ts`, wired into CallRelay behind `sectors.turn_taking = 'engine'` (migration 0036; default legacy; operator toggle in Admin → Voice; steps in `docs/noisy-room-test.md`). The lab drives the same class (`test/noise-lab/engine-policy.ts`).
+
+Hospital babble 5 dB, 24 trials per scenario, emulator at 1× (0.5×–2× in brackets):
+
+| target | today (India default) | engine (India settings) | met? |
+|---|---|---|---|
+| false interruption ≤ 2% | 41.4% (35.9–44.0) | **4.7%** (1.6–4.7) | not yet |
+| yield ≤ 300 ms in ≥ 95% | 0% (p50 752 ms) | **83.3%** (79–83), p50 148 ms | not yet |
+| no reply in a 1.2 s pause ≥ 90% | 100% | 100% | yes |
+| booking completion ≥ 95% | 87.5% (79–96) | **100%** (all) | yes |
+| no overlap > 500 ms | 83% of runs had one | 8.3% (8–12) | not yet |
+
+Per scenario at 5 dB (engine): noise only 0% cut-offs (0.17 pauses per turn); backchannels 4.2% cut-offs (1.75 resumed pauses per turn); side talk 12.5%; interruptions yield ≤ 300 ms in 83%. At 10 and 20 dB, yields are within 300 ms in 100% of runs. At **0 dB (reported, not gated)** the acoustic onset fails: 0% within 300 ms, falling back to the 1 s word path, with 17% cut-offs on babble.
+
+Where the remaining gap is (traced), and what PR B targets:
+1. **Yield 83%, not 95%**: in the remaining runs, hospital bursts (PA, trolleys) put the noise's 97th percentile above the caller, so the acoustic onset is (deliberately) blind and the word path yields in 0.5–1.8 s. A speech-likeness check (WebRTC VAD or spectral) could let the tail threshold ignore non-speech bursts.
+2. **Side talk 12.5% (50% at 10 dB)**: a person beside the caller at −6 dB measures only about 3 dB below the caller after noise subtraction in this lab. That is near the floor of level-based separation; content-based addressee detection is out of scope here.
+3. **Sarvam engine path** (`engine-sarvam`): false interruptions 10% (today 34%), but yields are slow (p50 1.1 s) and the mid-pause rate is 42%. Sarvam has no interims, and its end-of-speech is about 1.4 s. Keep Sarvam businesses on legacy until PR B.
+4. **US settings** (`engine-us`, normal sensitivity): 9.4% false interruptions. US businesses stay on legacy; no US change is proposed.
+
+Behaviour changes: none for any business until an operator switches it to `engine`. Legacy code paths are unchanged (e2e: 448/448 legacy checks pass; the new engine scenario passes 6/6). The scattered legacy logic is removed in a follow-up once the engine runs on every business; until then it is the flag-off path.
