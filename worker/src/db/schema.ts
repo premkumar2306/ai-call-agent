@@ -33,6 +33,7 @@ export const sectors = sqliteTable('sectors', {
   interruptionSensitivity: text('interruption_sensitivity'),  // low | normal | high
   endpointing:            text('endpointing'),               // patient | normal
   noiseCancellation:      integer('noise_cancellation', { mode: 'boolean' }),
+  turnTaking:             text('turn_taking'),               // legacy | engine (0036)
   kind:         text('kind'),                 // clinic | salon | auto_shop… (onboarding wizard)
   dtmfInput:    integer('dtmf_input', { mode: 'boolean' }).notNull().default(false), // keypad digits as answers (0028)
   assistantName: text('assistant_name'),      // spoken name (0018); null = "Avery"

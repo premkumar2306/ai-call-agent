@@ -8,7 +8,7 @@
 // Writes test/noise-lab/report/noise-lab[-real].{md,json} and calibration[-real].json: numbers only,
 // never audio, transcripts or keys.
 
-import { it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,9 +19,12 @@ import { Sim, type Policy, type Script } from './sim';
 import { SCENARIOS, buildScenario, score, type Lang, type Outcome, type ScenarioName } from './scenarios';
 import { baselinePolicy } from './baseline';
 import { protoPolicy } from './proto';
+import { enginePolicy } from './engine-policy';
+import { ONSET } from '../../src/services/turn-taking/engine';
 import { calibrate, summarise, type CalibrationSample } from './tap';
 import { loadKeys, realFetch, requireKeys } from './real';
 
+if (process.env.NOISE_LAB_ONSET) Object.assign(ONSET, JSON.parse(process.env.NOISE_LAB_ONSET));   // threshold sweeps
 const FULL = process.env.NOISE_LAB_FULL === '1';
 const REAL = process.env.NOISE_LAB_REAL === '1';
 const FLUX = process.env.NOISE_LAB_FLUX === '1';
@@ -34,17 +37,23 @@ export const POLICIES: PolicySpec[] = [
   { id: 'today-us', lang: 'en', stt: 'deepgram', make: () => baselinePolicy({ stt: 'deepgram', level: 'normal', endpointing: 'normal', lang: 'en' }) },
   { id: 'today-in', lang: 'en-in', stt: 'deepgram', make: () => baselinePolicy({ stt: 'deepgram', level: 'low', endpointing: 'patient', lang: 'en' }) },
   { id: 'proto', lang: 'en-in', stt: 'deepgram', make: () => protoPolicy({ lang: 'en', ...JSON.parse(process.env.NOISE_LAB_PROTO ?? '{}') }) },
+  { id: 'engine-in', lang: 'en-in', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en', level: 'low', patient: true }) },
+  { id: 'engine-us', lang: 'en', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en' }) },
   { id: 'today-sarvam', lang: 'hi', stt: 'sarvam', make: () => baselinePolicy({ stt: 'sarvam', level: 'low', endpointing: 'patient', lang: 'hi-en' }) },
   // Flux isn't emulated: --real --flux only.
   { id: 'today-flux', lang: 'en', stt: 'deepgram', realOnly: true, make: () => baselinePolicy({ stt: 'flux', level: 'normal', endpointing: 'normal', lang: 'en' }) },
+  { id: 'engine-sarvam', lang: 'hi', stt: 'sarvam', make: () => enginePolicy({ stt: 'sarvam', lang: 'hi-en', level: 'low', patient: true }) },
+  { id: 'engine-flux', lang: 'en', stt: 'deepgram', realOnly: true, make: () => enginePolicy({ stt: 'flux', lang: 'en' }) },
 ];
 
 /** Which policies run: --real runs Deepgram nova-3 (US and India settings, prototype), plus Flux / Sarvam on request. */
 function selected(): PolicySpec[] {
   const want = process.env.NOISE_LAB_POLICIES?.split(',');
   if (want) return POLICIES.filter(p => want.includes(p.id));
-  if (REAL) return POLICIES.filter(p => ['today-us', 'today-in', 'proto'].includes(p.id) || (FLUX && p.id === 'today-flux') || (SARVAM && p.id === 'today-sarvam'));
-  return POLICIES.filter(p => !p.realOnly);
+  if (REAL) return POLICIES.filter(p => ['today-us', 'today-in', 'engine-in', 'engine-us'].includes(p.id) || (FLUX && p.id.endsWith('-flux')) || (SARVAM && p.id.endsWith('-sarvam')));
+  if (FULL) return POLICIES.filter(p => !p.realOnly);
+  // Fast (CI): India today vs the engine (India and US settings).
+  return POLICIES.filter(p => ['today-in', 'engine-in', 'engine-us'].includes(p.id));
 }
 
 interface Condition { bed: BedName; snr: number; trials: number; target?: boolean }
@@ -54,7 +63,12 @@ const CONDITIONS: Condition[] = REAL
   : FULL
   ? [{ bed: 'hospital', snr: 5, trials: 40, target: true },
      ...BED_NAMES.flatMap(bed => [20, 10, 5, 0].map(snr => ({ bed, snr, trials: 4 })))]
-  : (process.env.NOISE_LAB_CONDITIONS ? JSON.parse(process.env.NOISE_LAB_CONDITIONS) : [{ bed: 'hospital', snr: 5, trials: 12, target: true }, { bed: 'hospital', snr: 20, trials: 3 }, { bed: 'tv', snr: 10, trials: 3 }, { bed: 'clatter', snr: 5, trials: 3 }]);
+  : (process.env.NOISE_LAB_CONDITIONS ? JSON.parse(process.env.NOISE_LAB_CONDITIONS) : [{ bed: 'hospital', snr: 5, trials: 12, target: true }, { bed: 'hospital', snr: 20, trials: 3 }, { bed: 'hospital', snr: 0, trials: 3 }]);
+/**
+ * --gate (CI): regression floors for the engine at hospital babble 5 dB, set a margin below what it
+ * measures now. The design targets (≤ 2% false, ≥ 95% yield …) are reported, not gated, until met.
+ */
+export const GATE = { falseInterruptPct: 8, yield300Pct: 70, pauseNoReplyPct: 90, bookingPct: 90, overlap500Pct: 30 };
 const EMU_SCALES = (process.env.NOISE_LAB_EMU ?? '1').split(',').map(Number);
 const BED_SECONDS = 90;
 
@@ -134,7 +148,7 @@ export function targets(rows: Row[], policy: string, emu = 1) {
   };
 }
 
-it.skipIf(!hasEspeak())('noise lab', async () => {
+it.skipIf(!hasEspeak() || !!process.env.NOISE_LAB_TRACE)('noise lab', async () => {
   const policies = selected();
   if (REAL) requireKeys(keys, [...(policies.some(p => p.stt === 'deepgram') ? ['deepgram' as const] : []), ...(policies.some(p => p.stt === 'sarvam') ? ['sarvam' as const] : [])]);
   const emus = REAL ? [1] : EMU_SCALES;
@@ -167,5 +181,16 @@ it.skipIf(!hasEspeak())('noise lab', async () => {
   for (const r of rows) detail.push(`| ${r.policy} | ${r.emu} | ${r.bed} | ${r.snr} | ${r.scenario} | ${r.n} | ${r.passPct} | ${r.falseIntPct} | ${r.yieldP50 ?? '-'}/${r.yieldP90 ?? '-'} | ${r.yield300Pct ?? '-'} | ${r.replyP50 ?? '-'}/${r.replyP90 ?? '-'} | ${r.jumpInPct ?? '-'} | ${r.completedPct ?? '-'} | ${r.overlap500Pct} | ${r.phantom} |`);
   const md = `# Noise lab report (${REAL ? 'real STT' : FULL ? 'full' : 'fast'})\n\nTargets at hospital babble, 5 dB SNR:\n\n${lines.join('\n')}\n${detail.join('\n')}\n`;
   writeFileSync(join(OUT, `noise-lab${suffix}.md`), md);
+  if (process.env.NOISE_LAB_GATE === '1') {
+    const t = targets(rows, 'engine-in');
+    const misses = [
+      t.falseInterruptPct > GATE.falseInterruptPct && `false interruptions ${t.falseInterruptPct}% > ${GATE.falseInterruptPct}%`,
+      (t.yield300Pct ?? 0) < GATE.yield300Pct && `yield ≤ 300 ms ${t.yield300Pct}% < ${GATE.yield300Pct}%`,
+      (t.pauseNoReplyPct ?? 0) < GATE.pauseNoReplyPct && `no reply in pause ${t.pauseNoReplyPct}% < ${GATE.pauseNoReplyPct}%`,
+      (t.bookingPct ?? 0) < GATE.bookingPct && `booking ${t.bookingPct}% < ${GATE.bookingPct}%`,
+      t.overlap500Pct > GATE.overlap500Pct && `overlap > 500 ms in ${t.overlap500Pct}% > ${GATE.overlap500Pct}%`,
+    ].filter(Boolean);
+    expect(misses, 'engine regressed in the noise lab (hospital babble, 5 dB)').toEqual([]);
+  }
   console.log(`\n${lines.join('\n')}\n\n(${rows.length} rows, ${((Date.now() - t0) / 1000).toFixed(0)} s, ${(audioSeconds / 60).toFixed(1)} min of call audio; detail in test/noise-lab/report/noise-lab${suffix}.md, calibration in calibration${suffix}.json)`);
 }, 4 * 3_600_000);

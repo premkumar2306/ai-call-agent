@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// npm run noise:lab [-- --full | --real [--flux] [--sarvam] [--trials=N]]
+// npm run noise:lab [-- --full | --gate | --real [--flux] [--sarvam] [--trials=N]]
 // Flags become environment variables for the vitest run (vitest itself rejects unknown flags).
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -13,6 +13,7 @@ for (const a of args) {
   else if (a === '--flux') env.NOISE_LAB_FLUX = '1';
   else if (a === '--sarvam') env.NOISE_LAB_SARVAM = '1';
   else if (a.startsWith('--trials=')) env.NOISE_LAB_TRIALS = a.slice(9);
+  else if (a === '--gate') env.NOISE_LAB_GATE = '1';
   else { console.error(`noise:lab: unknown option ${a}`); process.exit(2); }
 }
 const worker = join(dirname(fileURLToPath(import.meta.url)), '..', '..');

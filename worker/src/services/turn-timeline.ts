@@ -1,3 +1,4 @@
+import type { EngineTurnStats } from './turn-taking/engine';
 // Per-turn latency timeline and cost counters.
 //
 // One TurnTimeline per caller turn, built by CallRelay from timestamps it
@@ -43,6 +44,8 @@ export interface BargeInfo {
   withdrawn?: boolean;
   /** Descriptors of what was heard at the first few decisions (see HeardInfo). */
   heard?: HeardInfo[];
+  /** Turn-taking engine (turn_taking = 'engine'): pauses, resumes, confirmed interruptions, yield ms, line SNR. */
+  engine?: EngineTurnStats;
 }
 
 /**
@@ -143,7 +146,7 @@ export function toRow(tl: TurnTimeline, c: TurnRowContext): TurnRow {
     stt_audio_s: Math.round(tl.sttAudioS * 100) / 100, tts_chars: tl.ttsChars,
     reply_used_cached_audio: tl.cachedAudio, audio_cache: tl.audioCache,
     llm_in: tl.llm.input, llm_out: tl.llm.output, llm_cache_read: tl.llm.cacheRead, llm_cache_write: tl.llm.cacheWrite,
-    barge_in: tl.bargeIn, outcome: tl.bargeIn && tl.outcome === 'done' ? 'interrupted' : tl.outcome, barge: tl.barge.decisions || tl.bargeIn ? tl.barge : null,
+    barge_in: tl.bargeIn, outcome: tl.bargeIn && tl.outcome === 'done' ? 'interrupted' : tl.outcome, barge: tl.barge.decisions || tl.bargeIn || tl.barge.engine ? tl.barge : null,
     stt_provider: c.sttProvider, tts_provider: c.ttsProvider, llm_model: c.llmModel, sync_dtmf_at: c.syncDtmfAt,
   };
 }

@@ -19,6 +19,7 @@ import { CallTerminator, VERIFY_MS } from '../telephony/terminator';
 import { bargeInDecision, fixPhoneNumbers, isBackchannel, isBackchannelLow, isDiscourseOnly, isEchoOf, type BargeDecision, type EndInfo, type Stt } from './stt-deepgram';
 import { TurnTimeline, saveTurnRows, timelineLog, toRow, MAX_HEARD, type HeardInfo, type TurnRowContext } from '../services/turn-timeline';
 import { LineLevel } from '../services/line-level';
+import { TurnTakingEngine, mulawLevels, wordBoundaryMs } from '../services/turn-taking/engine';
 import { createStt, createTts, missingVoiceSecret, type TtsProvider } from './voice-providers';
 import { DEFAULT_VOICE, isDefaultTuning, isDefaultVoice, resolveTuning, resolveVoiceSettings, sttDiffers, voiceLines, PATIENT_ENDPOINTING_MS, type ResolvedTuning, type VoiceSettings } from '../services/voice-language';
 import { verifyStreamToken, verifyCompactStreamToken } from '../utils/stream-token';
@@ -66,6 +67,16 @@ import { logEvent } from '../utils/telemetry';
 
 // Fillers, re-prompts and the greeting are per language: voiceLines() in
 // services/voice-language.ts (the English lines are the original ones).
+
+// Engine mode: Deepgram's silence endpoint; the engine's end-of-turn judge decides how long to wait after it.
+const ENGINE_ENDPOINTING_MS = 300;
+
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
 
 // Don't honour a barge-in within this long of the assistant starting to
 // speak. Guards against the leading edge of our own audio echoing back on a
@@ -138,7 +149,8 @@ function triggerWord(text: string): string {
   return (text.trim().split(/\s+/)[0] ?? '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '').slice(0, 12);
 }
 
-interface SpokenChunk { text: string; played: boolean; filler: boolean; tl?: TurnTimeline }
+// `audio`: the μ-law bytes sent for this chunk, kept while it may need re-sending (engine pause/resume).
+interface SpokenChunk { text: string; played: boolean; filler: boolean; tl?: TurnTimeline; audio?: Uint8Array[] }
 
 // One caller turn's timing, saved with the transcript (transcripts.metrics).
 // All ms. `at` is when the final transcript arrived, from call start; laps are
@@ -242,6 +254,14 @@ export class CallRelay extends DurableObject<Env> {
   private utteranceSignalAt = 0;
   private lastVerdict?: BargeDecision;
   private line = new LineLevel();   // caller-line energy, for the barge-in diagnostics
+  // The TurnTakingEngine (sectors.turn_taking = 'engine'); undefined = today's logic.
+  private engine?: TurnTakingEngine;
+  // Engine pause: the carrier buffer was cleared; what to re-send on resume, and audio held meanwhile.
+  private paused?: { replay: { chunk: SpokenChunk; bytes: Uint8Array; mark: boolean }[]; offsetMs: number; held: string[] };
+  // The chunk the caller is hearing now, and when it started (for the pause position).
+  private playHead?: { chunk: SpokenChunk; at: number };
+  // The chunk whose audio is being streamed to the carrier now.
+  private draining?: SpokenChunk;
   private lastSkipKey = '';
   private clearInfo?: { at: number; marks: Set<string>; acked: boolean; tl?: TurnTimeline };
   // A transfer to staff was requested: close the stream (→ /twilio/after-stream
@@ -287,7 +307,7 @@ export class CallRelay extends DurableObject<Env> {
   // The assistant is thinking or audible — the window in which caller speech
   // is an interruption rather than a new turn.
   private get agentActive(): boolean {
-    return this.turnInFlight || this.pendingMarks.size > 0;
+    return this.turnInFlight || this.pendingMarks.size > 0 || !!this.paused;
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -321,6 +341,23 @@ export class CallRelay extends DurableObject<Env> {
   // connection never opens a (billed) Deepgram session. Startup overlaps the
   // greeting TTS, so the caller doesn't notice the delay.
   private openStt(gen: number): Promise<Stt> {
+    // Engine mode: the STT only reports (words, endpoints); holds, confidence and barge-in are the engine's.
+    if (this.tuning.turnTaking === 'engine') {
+      return createStt(
+        this.env,
+        this.voice,
+        {
+          endpointingMs: ENGINE_ENDPOINTING_MS,
+          minConfidence: 0, incompleteHoldMs: 0, statementHoldMs: 0, settleMs: 0,
+          onInterim: (text, confidence) => this.engine?.interim(text, confidence),
+          onActivity: () => this.callerActive(),
+          onClose: () => { if (gen === this.sttGen) this.handleSttDrop(); },
+          debug: /^(1|true)$/i.test(this.env.DG_DEBUG ?? ''),
+        },
+        (text, end) => { this.callerActive(); this.engine?.final(fixPhoneNumbers(text), end); },
+        () => { this.callerActive(); },
+      );
+    }
     return createStt(
       this.env,
       this.voice,
@@ -343,6 +380,80 @@ export class CallRelay extends DurableObject<Env> {
       (text, end) => { this.handleTranscript(fixPhoneNumbers(text), end); },
       (reason) => { this.handleSpeechStart(reason); },
     );
+  }
+
+  // ── TurnTakingEngine (sectors.turn_taking = 'engine') ────────────────────
+
+  private createEngine(): TurnTakingEngine {
+    return new TurnTakingEngine({
+      agentBusy: () => this.agentActive,
+      agentPlaying: () => !this.paused && this.pendingMarks.size + (this.draining ? 1 : 0) > 0,
+      audioPlayedMs: () => (this.active?.firstAudioAt ? Date.now() - this.active.firstAudioAt : 0),
+      spokenRecently: () => this.spokenLog.filter(s => Date.now() - s.at < 20_000).map(s => s.text).join(' '),
+      lastAudioEndAt: () => this.lastAudioEndAt,
+      heardAsked: () => {
+        const playing = this.playHead?.chunk;
+        return !!this.active?.chunks.some(c => !c.filler && (c.played || c === playing) && c.text.includes('?'));
+      },
+      pause: () => this.pausePlayback(),
+      resume: () => this.resumePlayback(),
+      // Also while paused after the reply finished generating: the held audio is dropped and the
+      // reply recorded as cut off where the caller stopped hearing it.
+      stop: (cause, heard) => this.bargeIn(cause, heard),
+      commit: (text, end) => this.startCallerTurn(text, end),
+    }, {
+      lang: this.voice.language,
+      level: this.tuning.interruption,
+      patient: this.tuning.endpointing === 'patient',
+      now: () => Date.now(),
+    });
+  }
+
+  // Engine pause: clear the carrier buffer but keep everything needed to carry on from here.
+  private pausePlayback(): boolean {
+    const turn = this.active;
+    const head = this.playHead;
+    if (!turn || turn.closed || !head || this.paused) return false;
+    const pending = [...this.pendingMarks.values()];
+    const replay: { chunk: SpokenChunk; bytes: Uint8Array; mark: boolean }[] = [];
+    for (const chunk of [...pending, ...(this.draining && !pending.includes(this.draining) ? [this.draining] : [])]) {
+      const bytes = concatBytes(chunk.audio ?? []);
+      if (bytes.length) replay.push({ chunk, bytes, mark: pending.includes(chunk) });
+    }
+    if (!replay.length) return false;
+    const offsetMs = replay[0]!.chunk === head.chunk ? Math.min(Date.now() - head.at, replay[0]!.bytes.length / 8) : 0;
+    this.pendingMarks.clear();   // their marks echo back after the clear: ignored (not pending)
+    this.sendToCarrier(this.telephony.clear());
+    this.paused = { replay, offsetMs, held: [] };
+    this.lastAudioEndAt = Date.now();
+    return true;
+  }
+
+  // Carry on from the last word boundary before the pause: the rest of the interrupted chunk, the chunks
+  // queued behind it, then whatever was synthesised during the pause.
+  private resumePlayback() {
+    const p = this.paused;
+    this.paused = undefined;
+    const turn = this.active;
+    if (!p || !turn || turn.closed || this.twWs?.readyState !== WebSocket.OPEN) return;
+    p.replay.forEach((r, i) => {
+      const from = i === 0 ? wordBoundaryMs(mulawLevels(r.bytes), p.offsetMs) * 8 : 0;
+      const rest = r.bytes.subarray(from);
+      if (i === 0) this.playHead = { chunk: r.chunk, at: Date.now() };
+      if (rest.length) this.sendToCarrier(this.telephony.audio(rest));
+      if (r.mark) {
+        const name = `m${++this.markSeq}`;
+        this.pendingMarks.set(name, r.chunk);
+        this.sendToCarrier(this.telephony.mark(name));
+      }
+    });
+    for (const f of p.held) this.twWs.send(f);
+  }
+
+  // Sends carrier frames, or holds them while the engine has the reply paused.
+  private sendOrHold(frames: string[]): boolean {
+    if (this.paused) { this.paused.held.push(...frames); return true; }
+    return this.sendToCarrier(frames);
   }
 
   private startStt() {
@@ -432,18 +543,20 @@ export class CallRelay extends DurableObject<Env> {
   // them). The default socket opened with today's endpointing; it's reopened only if that differs.
   private applyTuning(meta: SectorMeta | null, applyVoice: () => void) {
     const next = resolveTuning(meta);
-    const sttChanged = next.endpointing !== this.tuning.endpointing;
+    const sttChanged = next.endpointing !== this.tuning.endpointing || next.turnTaking !== this.tuning.turnTaking;
     const rateChanged = next.rate !== this.tuning.rate;
     this.tuning = next;
     if (rateChanged) this.tts = undefined;   // recreated lazily at the new speed
     const gen = this.sttGen;
     applyVoice();
+    // After the voice (the engine uses its language): the engine owns turn-taking from here.
+    if (next.turnTaking === 'engine') this.engine = this.createEngine();
     if (sttChanged && gen === this.sttGen && this.twWs?.readyState === WebSocket.OPEN) {
       this.stt.close();
       this.stt = { sendAudio: () => {}, close: () => {} };
       this.startStt();
     }
-    if (!isDefaultTuning(next)) console.log(`[call] ${this.callSid.slice(-8)} tuning rate=${next.speakingRate} interrupt=${next.interruption} endpointing=${next.endpointing} noise=${next.noiseCancellation}`);
+    if (!isDefaultTuning(next)) console.log(`[call] ${this.callSid.slice(-8)} tuning rate=${next.speakingRate} interrupt=${next.interruption} endpointing=${next.endpointing} noise=${next.noiseCancellation} turns=${next.turnTaking}`);
   }
 
   // Switches the call to the business's voice settings once the sector
@@ -484,7 +597,10 @@ export class CallRelay extends DurableObject<Env> {
       if (turn.tl) turn.tl.bargeIn = true;
       // Cut in almost as soon as the reply began: they weren't finished.
       // Not at LOW sensitivity: there, a cut-in is an interruption, never a sign the caller wasn't finished.
-      if (!turn.greeting && this.tuning.interruption !== 'low' && (!turn.firstAudioAt || Date.now() - turn.firstAudioAt < CONTINUATION_MS)) {
+      // Engine: only when the engine says so (they spoke on before any of the reply was heard), at every level.
+      const withdraw = this.engine ? cause === 'continuation'
+        : this.tuning.interruption !== 'low' && (!turn.firstAudioAt || Date.now() - turn.firstAudioAt < CONTINUATION_MS);
+      if (!turn.greeting && withdraw) {
         turn.retracted = true;
         if (turn.committed) {
           const words = retractLastExchange(this.cache);
@@ -501,6 +617,9 @@ export class CallRelay extends DurableObject<Env> {
       // audio short — rewrite history to what they actually heard.
       if (turn.committed && !turn.greeting && !turn.retracted) amendInterruptedReply(this.cache, this.heardText(turn));
     }
+    this.paused = undefined;
+    this.draining = undefined;
+    this.playHead = undefined;
     const marks = new Set(this.pendingMarks.keys());
     this.pendingMarks.clear();
     const sent = this.sendToCarrier(this.telephony.clear());
@@ -634,7 +753,8 @@ export class CallRelay extends DurableObject<Env> {
     if (this.dtmfTimer) { clearTimeout(this.dtmfTimer); this.dtmfTimer = undefined; }
     if (action === 'transfer') {
       this.dtmfDigits = '';
-      this.handleTranscript("I'd like to speak to a person, please.");
+      const ask = "I'd like to speak to a person, please.";
+      if (this.engine) this.keypadTurn(ask); else this.handleTranscript(ask);
       return;
     }
     if (action === 'collect') this.dtmfDigits += digit;
@@ -647,7 +767,7 @@ export class CallRelay extends DurableObject<Env> {
     if (this.dtmfTimer) { clearTimeout(this.dtmfTimer); this.dtmfTimer = undefined; }
     const digits = this.dtmfDigits;
     this.dtmfDigits = '';
-    if (digits) this.handleTranscript(digitsUtterance(digits));
+    if (digits) { if (this.engine) this.keypadTurn(digitsUtterance(digits)); else this.handleTranscript(digitsUtterance(digits)); }
   }
 
   private handleTranscript(text: string, end?: EndInfo) {
@@ -714,12 +834,24 @@ export class CallRelay extends DurableObject<Env> {
     }
     this.utteranceSignalAt = 0;
     this.lastSkipKey = '';
+    this.startCallerTurn(text, end, finalAt);
+  }
 
+  // The caller's turn is complete: answer it (after any running turn settles).
+  private startCallerTurn(text: string, end?: EndInfo, finalAt = performance.now()) {
+    if (!this.session || !this.twWs || this.endCallWhenDone) return;
     const gen = ++this.transcriptGen;
     const receivedAt = Date.now();
     this.turnChain = this.turnChain
       .then(() => this.runOneTurn(text, gen, receivedAt, finalAt, end))
       .catch(e => console.error('[turn chain]', e?.message || e));
+  }
+
+  // Engine mode: keypad input is the caller's turn as it stands (no voice to judge).
+  private keypadTurn(text: string) {
+    if (this.agentActive) this.bargeIn('dtmf');
+    this.callerActive();
+    this.startCallerTurn(text);
   }
 
   // Plays one synthesized chunk and registers a mark for it. `started` is the
@@ -747,11 +879,17 @@ export class CallRelay extends DurableObject<Env> {
     if (!chunk.filler && !turn.firstAudioAt) turn.firstAudioAt = now;
     this.spokenLog = this.spokenLog.filter(s => now - s.at < 20_000);
     this.spokenLog.push({ text: chunk.text, at: now });
+    if (this.engine) this.draining = chunk;
     await cartesiaDrain(res, (audio) => {
       // The caller already cut this reply off: drop audio still arriving, never send it.
       if (turn.closed) { if (turn.tl) turn.tl.barge.ttsDropped++; return false; }
+      if (this.engine) {
+        // Kept for a resume; the first audio on an idle line is where the caller starts hearing it.
+        (chunk.audio ??= []).push(audio.slice());
+        if (!this.pendingMarks.size && !this.paused && this.playHead?.chunk !== chunk) this.playHead = { chunk, at: Date.now() };
+      }
       const frames = this.telephony.audio(audio);
-      const ok = this.sendToCarrier(frames);
+      const ok = this.sendOrHold(frames);
       const tl = turn.tl;
       if (tl) {
         if (!chunk.filler) tl.once('firstTts');
@@ -759,11 +897,12 @@ export class CallRelay extends DurableObject<Env> {
       }
       return ok;
     }, signal);
+    if (this.draining === chunk) this.draining = undefined;
     if (signal.aborted || ws.readyState !== WebSocket.OPEN) return;
     const name = `m${++this.markSeq}`;
     this.pendingMarks.set(name, chunk);
     // Adapters that buffer audio until the mark (Exotel) only write it here.
-    if (this.sendToCarrier(this.telephony.mark(name)) && turn.tl) turn.tl.once(chunk.filler ? 'firstFillerSent' : 'firstSent');
+    if (this.sendOrHold(this.telephony.mark(name)) && turn.tl) turn.tl.once(chunk.filler ? 'firstFillerSent' : 'firstSent');
   }
 
   private startTurn(greeting: boolean): ActiveTurn {
@@ -851,7 +990,7 @@ export class CallRelay extends DurableObject<Env> {
     const watchdog = setInterval(() => {
       if (signal.aborted) return;
       const now = Date.now();
-      if (unsent > 0 || this.pendingMarks.size > 0) { quietSince = now; return; }
+      if (unsent > 0 || this.pendingMarks.size > 0 || this.paused) { quietSince = now; return; }
       if (fillers >= MAX_FILLERS) return;
       if (now - quietSince < (realChunkSeen || fillers ? GAP_FILLER_MS : FILLER_GRACE_MS)) return;
       const pool = fillers === 0 && !realChunkSeen ? this.lines.fillers : this.lines.stillWorking;
@@ -894,6 +1033,7 @@ export class CallRelay extends DurableObject<Env> {
       clearInterval(watchdog);
       this.endTurn(turn);
       if (tl.bargeIn && tl.outcome === 'done') tl.outcome = 'interrupted';
+      if (this.engine) tl.barge.engine = this.engine.takeStats();
       try { console.log(JSON.stringify({ evt: 'turn.timeline', ...timelineLog(toRow(tl, this.turnContext(this.timelines.indexOf(tl) + 1))) })); } catch { /* telemetry only */ }
     }
   }
@@ -1238,6 +1378,7 @@ export class CallRelay extends DurableObject<Env> {
       this.lastMediaAt = Date.now();
       this.sttBytes += ev.audio.byteLength;
       this.line.push(ev.audio);
+      this.engine?.audio(ev.audio);
       this.stt.sendAudio(ev.audio.buffer.slice(ev.audio.byteOffset, ev.audio.byteOffset + ev.audio.byteLength) as ArrayBuffer);
       this.guardTick();   // also on every frame, so a goodbye or hand-off ends the stream as promptly as it always did
 
@@ -1251,6 +1392,12 @@ export class CallRelay extends DurableObject<Env> {
         if (chunk.tl && !chunk.filler) chunk.tl.stamps.playbackDone = chunk.tl.rel();
         this.pendingMarks.delete(ev.name);
         if (this.pendingMarks.size === 0) this.lastAudioEndAt = Date.now();
+        if (this.engine) {
+          // The next chunk starts playing now.
+          const next = this.pendingMarks.values().next().value as SpokenChunk | undefined ?? this.draining;
+          this.playHead = next ? { chunk: next, at: Date.now() } : undefined;
+          chunk.audio = undefined;
+        }
       }
 
     } else if (ev.type === 'cleared') {

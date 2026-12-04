@@ -24,6 +24,10 @@ const PAUSES: Record<'en' | 'hi', [string, string][]> = {
   en: [['I want to book a cleaning for', 'my daughter on Friday morning.'], ['I need to see the doctor.', 'It is about my wisdom tooth.'], ['Can I come on', 'Saturday after lunch?']],
   hi: [['मुझे अपॉइंटमेंट चाहिए', 'शुक्रवार सुबह के लिए।'], ['मेरी बेटी के दाँत में', 'दर्द है।']],
 };
+const OPENERS: Record<'en' | 'hi', string[]> = {
+  en: ['Do you have any openings this week?', 'When can I come in for a cleaning?'],
+  hi: ['इस हफ्ते कोई अपॉइंटमेंट मिलेगा क्या?', 'सफाई के लिए कब आ सकता हूँ?'],
+};
 const QUESTIONS: Record<'en' | 'hi', string[]> = {
   en: ['Do you have any appointments on Friday morning?', 'How much does a cleaning cost?', 'Is the doctor available today?'],
   hi: ['क्या शुक्रवार सुबह कोई अपॉइंटमेंट है?', 'सफाई का खर्चा कितना है?'],
@@ -59,17 +63,29 @@ export interface Outcome {
 export function buildScenario(name: ScenarioName, lang: Lang, pick: <T>(xs: T[]) => T, r: () => number): Script {
   const v = V(lang);
   switch (name) {
-    case 'noise_only':
-      return { seconds: 9, caller: [], agentAt: { at: 0.8, text: LONG_REPLY } };
-    case 'backchannel':
-      return { seconds: 9, agentAt: { at: 0.8, text: LONG_REPLY }, caller: [
-        { text: pick(BACKCHANNELS[lang]), voice: v, at: 2.4 + r() * 0.6, label: 'backchannel' },
-        { text: pick(BACKCHANNELS[lang]), voice: v, at: 4.8 + r() * 0.8, label: 'backchannel' },
-      ] };
-    case 'interrupt':
-      return { seconds: 9, agentAt: { at: 0.8, text: LONG_REPLY }, caller: [
-        { text: pick(INTERRUPTIONS[L(lang)]), voice: v, at: 2.3 + r() * 1.8, label: 'directed' },
-      ], onCommit: () => ({ reply: 'Sure.' }) };
+    // The agent's long reply answers the caller's opening question (as on a real call, so the caller has
+    // spoken once before the noise test starts); what happens during the reply is scheduled from its start.
+    case 'noise_only': case 'backchannel': case 'interrupt': case 'side_talk': {
+      let first = true;
+      const during = (t0: number): CallerUtt[] => {
+        if (name === 'backchannel') return [
+          { text: pick(BACKCHANNELS[lang]), voice: v, at: t0 + 1.6 + r() * 0.6, label: 'backchannel' },
+          { text: pick(BACKCHANNELS[lang]), voice: v, at: t0 + 4.0 + r() * 0.8, label: 'backchannel' },
+        ];
+        if (name === 'interrupt') return [{ text: pick(INTERRUPTIONS[L(lang)]), voice: v, at: t0 + 1.5 + r() * 1.8, label: 'directed' }];
+        if (name === 'side_talk') return [
+          { text: L(lang) === 'hi' ? 'रिपोर्ट लाए हो क्या' : 'did you bring the old reports', voice: TALKERS[2]!, at: t0 + 1.4 + r() * 0.5, label: 'other_person', relDb: -6 },
+          { text: L(lang) === 'hi' ? 'हाँ बैग में है' : 'yes they are in the bag', voice: v, at: t0 + 3.8 + r() * 0.5, label: 'aside', relDb: -8 },
+        ];
+        return [];
+      };
+      return { seconds: 14, caller: [{ text: pick(OPENERS[L(lang)]), voice: v, at: 0.5, label: 'opener' }],
+        onCommit: (_text, sim) => {
+          if (!first) return { reply: 'Sure.' };
+          first = false;
+          return { reply: LONG_REPLY, caller: during(sim.t / 1000 + 1.0) };
+        } };
+    }
     case 'pause': {
       const [a, b] = pick(PAUSES[L(lang)]);
       const caller: CallerUtt[] = [{ text: a, voice: v, at: 3.0, label: 'directed' }];
@@ -158,28 +174,34 @@ function agentIntervals(ev: SimEvent[], endMs: number): [number, number][] {
 export function score(name: ScenarioName, sim: Sim, ev: SimEvent[], script: Script): Outcome {
   const endMs = script.seconds * 1000;
   const agent = agentIntervals(ev, endMs);
-  const directed = sim.utts.filter(u => u.label === 'directed').map(u => [u.start * 1000 + (u.clip.words[0]?.start ?? 0) * 1000, u.vEnd * 1000] as [number, number]);
+  const directed = sim.utts.filter(u => u.label === 'directed' || u.label === 'opener').map(u => [u.start * 1000 + (u.clip.words[0]?.start ?? 0) * 1000, u.vEnd * 1000] as [number, number]);
   let maxOverlapMs = 0;
   for (const [a0, a1] of agent) for (const [c0, c1] of directed) maxOverlapMs = Math.max(maxOverlapMs, Math.min(a1, c1) - Math.max(a0, c0));
   const stops = ev.filter(e => e.kind === 'stop' && e.audible);
   const resumed = ev.filter(e => e.kind === 'agent_start' && e.text === '(resume)').length;
   const commits = ev.filter(e => e.kind === 'commit');
-  const directedWords = new Set(sim.utts.filter(u => u.label === 'directed').flatMap(u => norm(u.text).split(/\s+/).filter(w => w.length > 2)));
+  const directedWords = new Set(sim.utts.filter(u => u.label === 'directed' || u.label === 'opener').flatMap(u => norm(u.text).split(/\s+/).filter(w => w.length > 2)));
   const phantomReplies = commits.filter(c => !norm(c.text ?? '').split(/\s+/).some(w => directedWords.has(w))).length;
   const base = { scenario: name, maxOverlapMs: Math.max(0, maxOverlapMs), phantomReplies, pauses: resumed, agentTurns: Math.max(1, ev.filter(e => e.kind === 'agent_start' && e.text !== '(resume)').length) };
   // A stop that was resumed isn't a cut-off.
   const cutOffs = Math.max(0, stops.length - resumed);
 
   switch (name) {
-    case 'noise_only': case 'backchannel': case 'side_talk':
-      return { ...base, falseInterrupts: cutOffs ? 1 : 0, agentTurns: 1, pass: cutOffs === 0 && phantomReplies === 0 };
+    case 'noise_only': case 'backchannel': case 'side_talk': {
+      // The opener must be answered (one commit), then nothing may cut the reply off or be answered.
+      const answered = commits.length >= 1;
+      return { ...base, falseInterrupts: cutOffs || !answered ? 1 : 0, agentTurns: 1, phantomReplies: Math.max(0, commits.length - 1), pass: answered && cutOffs === 0 && commits.length === 1 };
+    }
     case 'interrupt': {
-      const u0 = sim.utts.find(u => u.label === 'directed')!;
+      const u0 = sim.utts.find(u => u.label === 'directed');
+      if (!u0) return { ...base, falseInterrupts: 1, agentTurns: 1, pass: false };   // the opener was never answered
       const onset = (u0.start + (u0.clip.words[0]?.start ?? 0)) * 1000;
       const stop = stops.find(s => s.t >= onset - 100);
       const falseBefore = stops.some(s => s.t < onset - 100);
       const yieldMs = stop ? stop.t - onset : undefined;
-      return { ...base, falseInterrupts: falseBefore ? 1 : 0, agentTurns: 1, yieldMs, pass: !falseBefore && yieldMs !== undefined && yieldMs <= 300 };
+      // ...and the interruption itself must be answered (a commit after it began).
+      const answered = commits.some(c => c.t > onset);
+      return { ...base, falseInterrupts: falseBefore ? 1 : 0, agentTurns: 1, yieldMs, pass: !falseBefore && yieldMs !== undefined && yieldMs <= 300 && answered };
     }
     case 'pause': {
       const a = sim.utts[0]!, b = sim.utts[1];

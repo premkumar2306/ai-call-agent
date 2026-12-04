@@ -64,6 +64,9 @@ export const INTERRUPTION_LEVELS = ['low', 'normal', 'high'] as const;
 export type InterruptionLevel = typeof INTERRUPTION_LEVELS[number];
 export const ENDPOINTING_MODES = ['patient', 'normal'] as const;
 export type EndpointingMode = typeof ENDPOINTING_MODES[number];
+/** Who decides turn-taking: today's scattered rules, or the TurnTakingEngine (0036). Never automatic. */
+export const TURN_TAKING_MODES = ['legacy', 'engine'] as const;
+export type TurnTakingMode = typeof TURN_TAKING_MODES[number];
 
 /** What the owner chose explicitly. Absent fields are automatic. */
 export interface VoiceTuning {
@@ -71,6 +74,7 @@ export interface VoiceTuning {
   interruption?: InterruptionLevel;
   endpointing?: EndpointingMode;
   noiseCancellation?: boolean;
+  turnTaking?: TurnTakingMode;
 }
 
 export interface ResolvedTuning {
@@ -80,6 +84,7 @@ export interface ResolvedTuning {
   interruption: InterruptionLevel;
   endpointing: EndpointingMode;
   noiseCancellation: boolean;
+  turnTaking: TurnTakingMode;
 }
 
 export const SPEAKING_RATE_VALUE: Record<SpeakingRate, number> = { slow: 0.9, normal: 1, fast: 1.1 };
@@ -96,11 +101,12 @@ export function resolveTuning(meta: { countryCode?: string; tuning?: VoiceTuning
     interruption: t.interruption ?? (india ? 'low' : 'normal'),
     endpointing: t.endpointing ?? (india ? 'patient' : 'normal'),
     noiseCancellation: t.noiseCancellation ?? india,
+    turnTaking: t.turnTaking ?? 'legacy',
   };
 }
 
 export function isDefaultTuning(t: ResolvedTuning): boolean {
-  return t.speakingRate === 'normal' && t.interruption === 'normal' && t.endpointing === 'normal' && !t.noiseCancellation;
+  return t.speakingRate === 'normal' && t.interruption === 'normal' && t.endpointing === 'normal' && !t.noiseCancellation && t.turnTaking === 'legacy';
 }
 
 /** Validates the tuning fields of an admin request (snake_case). null clears a field back to automatic. */
@@ -115,7 +121,8 @@ export function parseTuningInput(body: Record<string, unknown>): { ok: true; val
   };
   const err = pick('speaking_rate', 'speakingRate', SPEAKING_RATES)
     ?? pick('interruption_sensitivity', 'interruptionSensitivity', INTERRUPTION_LEVELS)
-    ?? pick('endpointing', 'endpointing', ENDPOINTING_MODES);
+    ?? pick('endpointing', 'endpointing', ENDPOINTING_MODES)
+    ?? pick('turn_taking', 'turnTaking', TURN_TAKING_MODES);
   if (err) return { ok: false, error: err };
   const nc = body.noise_cancellation;
   if (nc !== undefined) {

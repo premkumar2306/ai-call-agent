@@ -170,7 +170,7 @@ const CARRIERS = {
       { event: 'connected', protocol: 'Call', version: '1.0.0' },
       { event: 'start', sequenceNumber: '1', streamSid, start: { streamSid, callSid, accountSid: 'ACmock', tracks: ['inbound'], customParameters: { businessType: start.bt, streamToken: start.token }, mediaFormat: { encoding: 'audio/x-mulaw', sampleRate: 8000, channels: 1 } } },
     ],
-    callerFrame: ({ streamSid, seq }) => ({ event: 'media', sequenceNumber: String(seq), streamSid, media: { track: 'inbound', chunk: String(seq), timestamp: String(seq * 20), payload: Buffer.alloc(160, 0xff).toString('base64') } }),
+    callerFrame: ({ streamSid, seq, payload }) => ({ event: 'media', sequenceNumber: String(seq), streamSid, media: { track: 'inbound', chunk: String(seq), timestamp: String(seq * 20), payload: (payload ?? Buffer.alloc(160, 0xff)).toString('base64') } }),
     // → { kind: 'audio', bytes, ok } | { kind: 'mark', name } | { kind: 'clear' }
     outbound(m) {
       if (m.event === 'media') { const b = Buffer.from(m.media?.payload ?? '', 'base64'); return { kind: 'audio', ms: b.length / 8, ok: b.length > 0 && !!m.streamSid, why: 'µ-law with streamSid' }; }
@@ -259,6 +259,21 @@ const CARRIERS = {
 
 // ── One simulated call ───────────────────────────────────────────────────────
 
+/** 20 ms of μ-law noise at `db` dBFS: a stand-in for the caller's voice on the line. */
+function voiceFrame(db) {
+  const amp = 32768 * 10 ** (db / 20) * Math.sqrt(3);
+  const out = Buffer.alloc(160);
+  for (let i = 0; i < 160; i++) {
+    let x = Math.round((Math.random() * 2 - 1) * amp);
+    const sign = x < 0 ? 0x80 : 0;
+    x = Math.min(32635, Math.abs(x)) + 0x84;
+    let exp = 7;
+    for (let mask = 0x4000; (x & mask) === 0 && exp > 0; mask >>= 1) exp--;
+    out[i] = ~(sign | (exp << 4) | ((x >> (exp + 3)) & 0x0f)) & 0xff;
+  }
+  return out;
+}
+
 async function placeCall(mocks, { carrier, number, from, lines = [], hangUpEarly = false, drive, wsQuery = '', ignoreClose = false }) {
   const c = CARRIERS[carrier];
   const callSid = `${carrier === 'twilio' ? 'CA' : ''}e2e${Date.now()}${Math.floor(Math.random() * 1000)}`;
@@ -298,7 +313,9 @@ async function placeCall(mocks, { carrier, number, from, lines = [], hangUpEarly
 
   // The caller's line: 20 ms frames, as a phone sends them, for the whole call.
   let seq = 2;
-  const pump = setInterval(() => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(c.callerFrame({ streamSid, seq: seq++ }))); }, 20);
+  // While `call.voiceDb` is set (Twilio only), the frames carry voice-level noise instead of silence: what the
+  // turn-taking engine's acoustic layer listens to.
+  const pump = setInterval(() => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(c.callerFrame({ streamSid, seq: seq++, payload: call.voiceDb !== undefined ? voiceFrame(call.voiceDb) : undefined }))); }, 20);
 
   // Wait until the assistant has spoken (new audio after `since`), finished,
   // and the caller has heard it — or the server hung up.
@@ -315,7 +332,7 @@ async function placeCall(mocks, { carrier, number, from, lines = [], hangUpEarly
   call.greeting = mocks.log.tts.slice(ttsBefore).map(t => t.text);
   call.turns = [];
   // A scenario that drives the call itself (interruptions, noise) instead of line by line.
-  if (drive) await drive({ call, quiet, press: digit => ws.send(JSON.stringify(c.dtmf({ streamSid, digit }))), closed, stopFrames: () => clearInterval(pump), remainingMs: () => Math.max(0, playedUntil - Date.now()) });
+  if (drive) await drive({ call, quiet, voice: db => { call.voiceDb = db; }, press: digit => ws.send(JSON.stringify(c.dtmf({ streamSid, digit }))), closed, stopFrames: () => clearInterval(pump), remainingMs: () => Math.max(0, playedUntil - Date.now()) });
   for (const line of lines) {
     if (ws.readyState !== WebSocket.OPEN) break;
     const before = mocks.log.tts.length;
@@ -922,6 +939,65 @@ async function hangupScenario(mocks) {
 // One-word interruptions ("stop", "रुको") cut the reply at the interim, mid-sentence, and the
 // carrier's playback is cleared with no further audio of that reply; the decision is logged
 // with its reason per turn. (A cough still doesn't interrupt: see the barge-in scenario.)
+// Turn-taking engine (sectors.turn_taking = 'engine'): the caller's voice on the line pauses the reply
+// within ~300 ms, a backchannel lets it carry on (resume, no new turn), a real interruption stops it and
+// is answered. The business goes back to the legacy logic afterwards.
+async function engineScenario(mocks) {
+  const sc = SCENARIOS.find(x => x.key === 'us_twilio');
+  const n = 'turn-taking engine';
+  console.log('\n▶ Turn-taking engine (pause, resume, interrupt)');
+  await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, turn_taking: 'engine' });
+  const got = await api('GET', `/admin/sectors/${sc.key}/voice`);
+  check(n, 'the operator can switch a business to the engine', got.data?.turnTaking === 'engine', JSON.stringify(got.data?.turnTaking));
+  const r = {};
+  try {
+    const call = await placeCall(mocks, {
+      carrier: 'twilio', number: sc.number, from: sc.from,
+      drive: async ({ call, quiet, voice, remainingMs }) => {
+        const talk = async (text, ms) => { voice(-22); await sleep(ms); await mocks.say(text); await sleep(150); voice(undefined); };
+        const waitPlaying = async () => { for (let i = 0; i < 80 && remainingMs() < 1500; i++) await sleep(50); };
+        // The opening question (the engine learns this caller's level from it).
+        const t0 = Date.now();
+        await talk('Tell me about your services please.', 1200);
+        await waitPlaying();
+        await sleep(600);
+        // "okay" over the reply: a short pause, then it carries on.
+        const llm0 = mocks.log.anthropic.length, c0 = call.cleared, a0 = call.audioFrames;
+        await talk('okay', 250);
+        await sleep(1500);
+        r.backchannelCleared = call.cleared - c0;
+        r.resumedFrames = call.audioFrames - a0;
+        r.backchannelTurns = mocks.log.anthropic.length - llm0;
+        // A real interruption: stops within ~300 ms of the voice, and is answered.
+        await waitPlaying();
+        const c1 = call.cleared;
+        const onset = Date.now();
+        voice(-22);
+        for (let i = 0; i < 40 && call.cleared === c1; i++) await sleep(20);
+        r.yieldMs = call.clearTimes.at(c1) ? call.clearTimes[c1] - onset : null;
+        await sleep(300);
+        await mocks.say('Actually I want to book an appointment.');
+        await sleep(150);
+        voice(undefined);
+        await quiet(onset);
+        r.t0 = t0;
+      },
+    });
+    check(n, 'a backchannel pauses at most briefly and the reply carries on', r.backchannelCleared <= 1 && r.resumedFrames > 0, `${r.backchannelCleared} clear(s), ${r.resumedFrames} audio frames after`);
+    check(n, 'a backchannel does not start a new turn', r.backchannelTurns === 0, `${r.backchannelTurns} model call(s)`);
+    check(n, 'the reply pauses within ~300 ms of the caller cutting in', r.yieldMs != null && r.yieldMs <= 400, `${r.yieldMs}ms`);
+    await sleep(500);
+    const tr = sql(`SELECT turns FROM transcripts WHERE call_sid = '${call.callSid}'`);
+    const turns = tr[0] ? JSON.parse(tr[0].turns) : [];
+    check(n, 'the interruption is answered', turns.some(t => t.role === 'user' && /book an appointment/.test(t.content)), `${turns.length} turns`);
+    const td = await api('GET', `/admin/calls/${call.callSid}/turns`).catch(() => ({ turns: [] }));
+    const eng = (td.turns ?? []).map(t => t.barge?.engine).filter(Boolean);
+    check(n, 'per-turn engine numbers are stored (pauses, resumes, line level; no words)', eng.length >= 1 && eng.some(e => e.pauses >= 1) && !/appointment|services/i.test(JSON.stringify(eng)), JSON.stringify(eng).slice(0, 200));
+  } finally {
+    await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, turn_taking: null });
+  }
+}
+
 async function stopWordScenario(mocks) {
   for (const b of [
     { key: 'us_twilio', carrier: 'twilio', word: 'stop' },
@@ -1963,6 +2039,7 @@ try {
   if (!only || 'barge'.includes(only) || 'yield'.includes(only)) await yieldDefaultScenario(mocks);
   if (!only || 'barge'.includes(only) || 'backchannel'.includes(only)) await backchannelScenario(mocks);
   if (!only || 'barge'.includes(only) || 'stop'.includes(only)) await stopWordScenario(mocks);
+  if (!only || 'engine'.includes(only)) await engineScenario(mocks);
   if (!only || 'guards'.includes(only)) await guardsScenario(mocks);
   if (!only || 'hangup'.includes(only) || 'guards'.includes(only)) await hangupScenario(mocks);
   if (!only || 'voice'.includes(only) || 'feel'.includes(only)) await voiceFeelScenario(mocks);

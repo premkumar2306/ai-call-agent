@@ -23,7 +23,7 @@ export const REPLY_LATENCY_MS = 1000;
 /** Speakerphone / hybrid echo path delay. */
 const ECHO_DELAY_MS = 120;
 
-export type Label = 'directed' | 'backchannel' | 'aside' | 'other_person';
+export type Label = 'directed' | 'opener' | 'backchannel' | 'aside' | 'other_person';
 
 export interface CallerUtt {
   text: string;
@@ -60,6 +60,10 @@ export interface PolicyIO {
     current(): { text: string; done: boolean } | undefined;
     /** Ms of the current clip already played. */
     playedMs(): number;
+    /** Ms of the current reply's audio played (0 while its reply is still being prepared). */
+    replyAudioMs(): number;
+    /** 20 ms levels (dBFS) of the current clip, for finding a word boundary. */
+    clipLevels(): number[];
     /** Clears the carrier buffer: audio stops now. */
     stop(reason: string): void;
     /** Re-sends the rest of the interrupted clip from `fromMs` (a resumed reply). */
@@ -178,6 +182,14 @@ export class Sim {
         sinceStart: () => this.t - this.replyRequestedAt,
         current: () => this.agentClip ? { text: this.agentClip.text, done: !this.agentPlaying } : undefined,
         playedMs: () => this.agentClip ? this.agentClip.pos / SR * 1000 : 0,
+        replyAudioMs: () => this.pendingReply || !this.agentClip ? 0 : this.agentClip.pos / SR * 1000,
+        clipLevels: () => {
+          const a = this.agentClip?.clip.audio;
+          if (!a) return [];
+          const out: number[] = [];
+          for (let i = 0; i + FRAME <= a.length; i += FRAME) { let e = 0; for (let j = i; j < i + FRAME; j++) e += a[j]! * a[j]!; out.push(10 * Math.log10(e / FRAME + 1e-10)); }
+          return out;
+        },
         stop: (reason) => {
           const audible = this.agentPlaying;
           this.pendingReply = undefined;

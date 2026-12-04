@@ -70,7 +70,7 @@ export function calibrate(tap: SttTap, utts: Scheduled[], seconds: number): Cali
     const a = f.start!, b = f.start! + (f.dur ?? 0);
     if (!overlaps(a, b)) { s.spuriousWords += f.words; if (f.conf !== undefined) s.spuriousConf.push(f.conf); }
   }
-  for (const u of utts.filter(x => x.label === 'directed')) {
+  for (const u of utts.filter(x => x.label === 'directed' || x.label === 'opener')) {
     const on = u.start + (u.clip.words[0]?.start ?? 0);
     s.truthWords += u.clip.words.length;
     const mine = finals.filter(f => f.start! < u.vEnd + 0.15 && f.start! + (f.dur ?? 0) > on - 0.15);

@@ -51,6 +51,8 @@ export interface SttOptions {
   statementHoldMs?: number;
   /** Any recognised caller speech (every interim) — e.g. to reset a silence timer mid-sentence. */
   onActivity?: () => void;
+  /** Every interim: the utterance so far and its confidence (the turn-taking engine decides on it). */
+  onInterim?: (text: string, confidence?: number) => void;
   /** Deepgram model. Default 'nova-3'. */
   model?: string;
   /** 'en' (default); set 'multi' for multilingual. */
@@ -107,7 +109,7 @@ export type SpeechStartReason = 'vad' | 'interim';
 // One-word interruptions that are never a cough or a stray word: they stop the
 // assistant on a single recognised word (the ≥ bargeInMinWords rule is for the rest).
 // Kept short on purpose: "no", "hello", "sorry" are common in line noise and the greeting.
-const STOP_WORDS = new Set(['stop', 'wait', 'hold', 'रुको', 'रुकिए', 'रुकिये', 'रुकें', 'ruko', 'rukiye']);
+export const STOP_WORDS = new Set(['stop', 'wait', 'hold', 'रुको', 'रुकिए', 'रुकिये', 'रुकें', 'ruko', 'rukiye']);
 
 /** With interim barge-in on, interim text needs at least this many words, and this confidence. */
 export const INTERIM_MIN_WORDS = 3;
@@ -488,6 +490,7 @@ export async function createDeepgramSTT(
             lastText = [...segments, text].join(' ');
             lastConfidence = confidence;
             finalized = false;
+            opts.onInterim?.(lastText, confidence);
             if (text !== lastInterim) {
               lastInterim = text;
               clearStable();
@@ -608,6 +611,7 @@ export async function createDeepgramFluxSTT(
       if (debug) console.log(`[dg flux] ${msg.event} #${turn} eot=${msg.end_of_turn_confidence} "${text}"`);
       if (msg.event === 'StartOfTurn' && !turnStartedAt) turnStartedAt = Date.now();
       if (text) opts.onActivity?.();
+      if ((msg.event === 'StartOfTurn' || msg.event === 'Update') && text) opts.onInterim?.(text);
       if ((msg.event === 'StartOfTurn' || msg.event === 'Update') && text && announcedTurn !== turn) {
         const verdict = bargeInDecision(text, bargeInMinWords, 'en', isEcho, { interim: opts.interimBargeIn });
         opts.onBargeDecision?.(verdict);
