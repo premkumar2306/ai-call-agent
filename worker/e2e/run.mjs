@@ -948,7 +948,7 @@ async function engineScenario(mocks) {
   console.log('\n▶ Turn-taking engine (pause, resume, interrupt)');
   await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, turn_taking: 'engine' });
   const got = await api('GET', `/admin/sectors/${sc.key}/voice`);
-  check(n, 'the operator can switch a business to the engine', got.data?.turnTaking === 'engine', JSON.stringify(got.data?.turnTaking));
+  check(n, 'the operator can switch a business to the engine', got.turnTaking === 'engine', JSON.stringify(got.turnTaking));
   const r = {};
   try {
     const call = await placeCall(mocks, {

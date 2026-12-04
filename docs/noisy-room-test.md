@@ -50,3 +50,20 @@ WORKER_URL=https://<worker> ADMIN_KEY=… npm run voice:report -- --business jas
 ```
 
 Note the interruptions, the clear times (caller speech → stop), withdrawn replies, first-audio gaps and the barge-in descriptors (voiced ms, confidence, noise floor). Run the same calls and the report before and after the change is switched on for the business, and keep the two reports side by side.
+
+## 3. Switching a business to the turn-taking engine (operator)
+
+The engine is off for every business (`sectors.turn_taking` NULL = legacy) until an operator switches it on. Plan: jas_dental first, after the lab and a noisy-room test pass.
+
+1. Deploy the PR (merging to `main` runs the D1 migration `0036_turn_taking.sql`, which adds the column, NULL everywhere).
+2. Before: place the noisy-room calls above and save `npm run voice:report -- --business jas_dental --days 1`.
+3. Switch on: Admin site → the business → **Voice** → **Turn-taking: New engine (beta)** → Save. Or with the operator API:
+   ```
+   curl -X PUT "$WORKER_URL/admin/sectors/jas_dental/voice" -H "X-Admin-Key: $ADMIN_KEY" \
+     -H 'Content-Type: application/json' -d '{"turn_taking":"engine"}'
+   ```
+   It applies to the next call; calls in progress are unaffected.
+4. After: the same calls, and `voice:report` again. Per turn, `barge.engine` now holds pauses, resumes, confirmed interruptions, yield ms, line noise and SNR (numbers only).
+5. Switch back at any time: the same setting to **Standard**, or `{"turn_taking":"legacy"}`.
+
+What changes for a business on the engine: the reply pauses as soon as the caller audibly cuts in (about 0.1–0.3 s), and carries on from the last word boundary if it was only "haan" or noise. A real interruption stops the reply and gets answered. End-of-turn waits are set by one judge (questions about 0.15 s, unfinished sentences 1.2 s or more, longer on a noisy line). Speech that is too quiet to be the caller (someone beside them) no longer cuts the reply off.

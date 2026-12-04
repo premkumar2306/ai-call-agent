@@ -18,7 +18,6 @@ it.skipIf(!process.env.NOISE_LAB_TRACE)('trace', async () => {
   const snr = Number(snrS), scenario = scen as ScenarioName;
   const [a, b] = trialsS!.split('-').map(Number);
   const out: string[] = [];
-  (globalThis as any).__ttDebug = (x: unknown) => out.push('DBG ' + JSON.stringify(x));
   for (let trial = a!; trial <= (b ?? a!); trial++) {
     const seed = 1000 * trial + SCENARIOS.indexOf(scenario) * 17 + snr;
     const r = rng(seed);

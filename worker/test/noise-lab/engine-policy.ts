@@ -30,13 +30,11 @@ export function enginePolicy(cfg: EngineConfig): Policy {
         pause: () => { if (!io.agent.playing()) return false; pausedAt = io.agent.playedMs(); io.agent.stop('pause'); return true; },
         resume: () => io.agent.resume(wordBoundaryMs(io.agent.clipLevels(), pausedAt)),
         stop: (cause) => {
-          if (process.env.NOISE_LAB_DEBUG) { const e = engine as any; const xs = e.voiceLevels.map((v: any) => v.avg).sort((a: number, b: number) => a - b); require('node:fs').appendFileSync('test/noise-lab/report/engine-debug.txt', JSON.stringify({ at: io.now(), cause, callerLevel: e.callerLevel, n: xs.length, p75: xs[Math.floor(xs.length * 0.75)], paused: e.paused }) + '\n'); }
           // Cut in before any of the reply was heard: they weren't finished — withdraw it and join.
           if (cause === 'continuation' && lastCommitted) carry = [lastCommitted, carry].filter(Boolean).join(' ');
           io.agent.stop(cause);
         },
-        commit: (text) => {
-          if (process.env.NOISE_LAB_DEBUG && false) { const e = engine as any; require('node:fs').appendFileSync('test/noise-lab/report/engine-debug.txt', JSON.stringify({ at: io.now(), commit: true, callerLevel: e.callerLevel, qready: e.quiet.ready, qmed: e.quiet.med, samples: e.callerSamples.length }) + '\n'); } const u = [carry, text].filter(Boolean).join(' '); carry = ''; lastCommitted = u; io.commit(u); },
+        commit: (text) => { const u = [carry, text].filter(Boolean).join(' '); carry = ''; lastCommitted = u; io.commit(u); },
       }, { lang: cfg.lang, level: cfg.level, patient: cfg.patient, now: () => io.now() });
       const real = globalThis.fetch;
       globalThis.fetch = io.fetch;
@@ -55,9 +53,6 @@ export function enginePolicy(cfg: EngineConfig): Policy {
       engine.audio(f);
       stt?.sendAudio(f.buffer.slice(f.byteOffset, f.byteOffset + f.byteLength) as ArrayBuffer);
     },
-    close() {
-      stt?.close();
-      if (process.env.NOISE_LAB_DEBUG) require('node:fs').appendFileSync('test/noise-lab/report/engine-debug.txt', JSON.stringify({ snr: engine.snrDb, line: engine.lineClass, ...(engine as any).debug?.() }) + '\n');
-    },
+    close() { stt?.close(); },
   };
 }

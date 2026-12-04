@@ -197,7 +197,9 @@ export class TurnTakingEngine {
   // ── line model ──────────────────────────────────────────────────────────
 
   private get hist(): History {
-    return this.host.agentPlaying() && this.playing.ready ? this.playing : this.quiet;
+    // While the agent talks, the line's noise includes our echo; until the quiet line is known (the
+    // greeting plays first), that history stands in for it.
+    return this.playing.ready && (this.host.agentPlaying() || !this.quiet.ready) ? this.playing : this.quiet;
   }
   private get noiseDb(): number { return this.quiet.ready ? this.quiet.med : this.playing.med; }
   /** Caller level − noise median, once both are known. */
@@ -247,7 +249,7 @@ export class TurnTakingEngine {
     const callerTurn = this.paused || this.interrupted || this.pending || (!this.host.agentBusy() && now - this.lastVoicedAt < 600);
     // Until the line's noise is known, every frame goes into its history (otherwise noise that sounds
     // like voice keeps the history from ever filling).
-    if (!callerTurn || !this.quiet.ready) (this.host.agentPlaying() ? this.playing : this.quiet).push(avg);
+    if (!callerTurn || (!this.quiet.ready && !this.playing.ready)) (this.host.agentPlaying() ? this.playing : this.quiet).push(avg);
     else if (h.ready && avg > noise + VOICE_DB) this.callerSamples.push(clean);
 
     this.interruptionTick(now, avg, h);
@@ -421,9 +423,6 @@ export class TurnTakingEngine {
 
   /** A pause ended without a turn: count backchannel resumes (the caller who says "haan" a lot). */
   private noteResumeKind(): void { if (this.backchannelSeen) { this.backchannelResumes++; this.backchannelSeen = false; } }
-
-  /** Internal levels, for the noise lab's debugging. */
-  debug() { return { callerLevel: this.callerLevel, quietMed: this.quiet.med, quietTail: this.quiet.tail, playMed: this.playing.med, playTail: this.playing.tail, samples: this.callerSamples.length }; }
 
   /** Numbers for the turn just finished; resets the counters. */
   takeStats(): EngineTurnStats {
