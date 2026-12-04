@@ -1,8 +1,12 @@
-// npm run noise:lab            fast subset (CI): hospital babble at 5 dB plus spot checks
-// NOISE_LAB_FULL=1 npm run noise:lab   every bed × SNR 20/10/5/0, more trials
+// npm run noise:lab                fast subset (CI), offline with the STT emulator
+// npm run noise:lab -- --full      every bed × SNR 20/10/5/0, more trials
+// npm run noise:lab -- --real      the owner's machine: the same scenarios through the REAL Deepgram
+//                                  streaming STT (keys from the repo-root .env or worker/.dev.vars),
+//                                  in real time; add --flux and/or --sarvam for those variants.
 // NOISE_LAB_POLICIES=today-us,today-in   choose policies; NOISE_LAB_EMU=0.5,1,2 spurious-word sensitivity
 //
-// Writes test/noise-lab/report/noise-lab.{md,json} and prints the target table.
+// Writes test/noise-lab/report/noise-lab[-real].{md,json} and calibration[-real].json: numbers only,
+// never audio, transcripts or keys.
 
 import { it, vi } from 'vitest';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -15,47 +19,74 @@ import { Sim, type Policy, type Script } from './sim';
 import { SCENARIOS, buildScenario, score, type Lang, type Outcome, type ScenarioName } from './scenarios';
 import { baselinePolicy } from './baseline';
 import { protoPolicy } from './proto';
+import { calibrate, summarise, type CalibrationSample } from './tap';
+import { loadKeys, realFetch, requireKeys } from './real';
 
 const FULL = process.env.NOISE_LAB_FULL === '1';
+const REAL = process.env.NOISE_LAB_REAL === '1';
+const FLUX = process.env.NOISE_LAB_FLUX === '1';
+const SARVAM = process.env.NOISE_LAB_SARVAM === '1';
+const TRIALS = Number(process.env.NOISE_LAB_TRIALS ?? 4);
 const OUT = join(dirname(fileURLToPath(import.meta.url)), 'report');
 
-interface PolicySpec { id: string; lang: Lang; stt: 'deepgram' | 'sarvam'; make: () => Policy }
+interface PolicySpec { id: string; lang: Lang; stt: 'deepgram' | 'sarvam'; make: () => Policy; realOnly?: boolean }
 export const POLICIES: PolicySpec[] = [
   { id: 'today-us', lang: 'en', stt: 'deepgram', make: () => baselinePolicy({ stt: 'deepgram', level: 'normal', endpointing: 'normal', lang: 'en' }) },
   { id: 'today-in', lang: 'en-in', stt: 'deepgram', make: () => baselinePolicy({ stt: 'deepgram', level: 'low', endpointing: 'patient', lang: 'en' }) },
   { id: 'proto', lang: 'en-in', stt: 'deepgram', make: () => protoPolicy({ lang: 'en', ...JSON.parse(process.env.NOISE_LAB_PROTO ?? '{}') }) },
   { id: 'today-sarvam', lang: 'hi', stt: 'sarvam', make: () => baselinePolicy({ stt: 'sarvam', level: 'low', endpointing: 'patient', lang: 'hi-en' }) },
+  // Flux isn't emulated: --real --flux only.
+  { id: 'today-flux', lang: 'en', stt: 'deepgram', realOnly: true, make: () => baselinePolicy({ stt: 'flux', level: 'normal', endpointing: 'normal', lang: 'en' }) },
 ];
 
+/** Which policies run: --real runs Deepgram nova-3 (US and India settings, prototype), plus Flux / Sarvam on request. */
+function selected(): PolicySpec[] {
+  const want = process.env.NOISE_LAB_POLICIES?.split(',');
+  if (want) return POLICIES.filter(p => want.includes(p.id));
+  if (REAL) return POLICIES.filter(p => ['today-us', 'today-in', 'proto'].includes(p.id) || (FLUX && p.id === 'today-flux') || (SARVAM && p.id === 'today-sarvam'));
+  return POLICIES.filter(p => !p.realOnly);
+}
+
 interface Condition { bed: BedName; snr: number; trials: number; target?: boolean }
-const CONDITIONS: Condition[] = FULL
+const CONDITIONS: Condition[] = REAL
+  // Real time and billed: the target condition plus a quiet-room reference.
+  ? [{ bed: 'hospital', snr: 5, trials: TRIALS, target: true }, { bed: 'hospital', snr: 20, trials: Math.max(1, TRIALS >> 1) }]
+  : FULL
   ? [{ bed: 'hospital', snr: 5, trials: 40, target: true },
      ...BED_NAMES.flatMap(bed => [20, 10, 5, 0].map(snr => ({ bed, snr, trials: 4 })))]
   : (process.env.NOISE_LAB_CONDITIONS ? JSON.parse(process.env.NOISE_LAB_CONDITIONS) : [{ bed: 'hospital', snr: 5, trials: 12, target: true }, { bed: 'hospital', snr: 20, trials: 3 }, { bed: 'tv', snr: 10, trials: 3 }, { bed: 'clatter', snr: 5, trials: 3 }]);
 const EMU_SCALES = (process.env.NOISE_LAB_EMU ?? '1').split(',').map(Number);
 const BED_SECONDS = 90;
 
-async function runOne(p: PolicySpec, c: Condition, scenario: ScenarioName, trial: number, spuriousScale: number): Promise<Outcome> {
+const keys = REAL ? loadKeys() : {};
+let audioSeconds = 0;
+
+async function runOne(p: PolicySpec, c: Condition, scenario: ScenarioName, trial: number, spuriousScale: number): Promise<{ outcome: Outcome; cal: CalibrationSample }> {
   const seed = 1000 * trial + SCENARIOS.indexOf(scenario) * 17 + c.snr;
   const r = rng(seed);
   const pick = <T>(xs: T[]) => xs[Math.floor(r() * xs.length)]!;
   const script = buildScenario(scenario, p.lang, pick, r) as Script & { pauseB?: string };
   const bed = makeBed(c.bed, BED_SECONDS, 1 + (trial % 2));
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
-  vi.setSystemTime(1_700_000_000_000);
+  if (!REAL) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
+    vi.setSystemTime(1_700_000_000_000);
+  }
   try {
     const sim = new Sim(script, {
       bed, bedOffset: r() * (BED_SECONDS - script.seconds - 1), snrDb: c.snr, erlDb: 20 + r() * 10,
       stt: p.stt, seed, emu: { spuriousScale, echoScale: spuriousScale },
+      ...(REAL ? { realFetch: realFetch(keys) } : {}),
     }, p.make());
     if (script.pauseB) {
+      // Exactly 1.2 s of silence after part A's last word.
       const a = sim.utts[0]!;
-      sim.schedule({ text: script.pauseB, voice: script.caller[0]!.voice, at: a.end + 1.2, label: 'directed' });
+      sim.schedule({ text: script.pauseB, voice: script.caller[0]!.voice, at: a.vEnd + 1.2, label: 'directed' });
     }
     const ev = await sim.run();
-    return score(scenario, sim, ev, script);
+    audioSeconds += script.seconds;
+    return { outcome: score(scenario, sim, ev, script), cal: calibrate(sim.tap, sim.utts, script.seconds) };
   } finally {
-    vi.useRealTimers();
+    if (!REAL) vi.useRealTimers();
   }
 }
 
@@ -104,26 +135,37 @@ export function targets(rows: Row[], policy: string, emu = 1) {
 }
 
 it.skipIf(!hasEspeak())('noise lab', async () => {
-  const want = process.env.NOISE_LAB_POLICIES?.split(',');
-  const policies = POLICIES.filter(p => !want || want.includes(p.id));
+  const policies = selected();
+  if (REAL) requireKeys(keys, [...(policies.some(p => p.stt === 'deepgram') ? ['deepgram' as const] : []), ...(policies.some(p => p.stt === 'sarvam') ? ['sarvam' as const] : [])]);
+  const emus = REAL ? [1] : EMU_SCALES;
   const rows: Row[] = [];
+  const cal: Record<string, CalibrationSample[]> = {};
   const t0 = Date.now();
-  for (const emu of EMU_SCALES) for (const p of policies) for (const c of CONDITIONS) for (const s of SCENARIOS) {
+  for (const emu of emus) for (const p of policies) for (const c of CONDITIONS) for (const s of SCENARIOS) {
     if (!c.target && s === 'booking' && !FULL) continue;
     const os: Outcome[] = [];
-    for (let k = 0; k < c.trials; k++) os.push(await runOne(p, c, s, k, emu));
+    // Booking is the long one (up to 75 s): fewer trials when it is real time.
+    const trials = REAL && s === 'booking' ? Math.max(1, c.trials >> 1) : c.trials;
+    for (let k = 0; k < trials; k++) {
+      const { outcome, cal: sample } = await runOne(p, c, s, k, emu);
+      os.push(outcome);
+      if (emu === 1) (cal[`${p.stt}:${p.id}:${c.bed}:${c.snr}`] ??= []).push(sample);
+      if (REAL) console.log(`[noise:lab --real] ${p.id} ${c.bed} ${c.snr} dB ${s} #${k + 1}/${trials}: ${outcome.pass ? 'pass' : 'fail'} (${Math.round(audioSeconds / 60)} min of audio so far)`);
+    }
     rows.push(aggregate(p.id, c, s, emu, os));
   }
+  const suffix = REAL ? '-real' : '';
   mkdirSync(OUT, { recursive: true });
-  writeFileSync(join(OUT, 'noise-lab.json'), JSON.stringify(rows, null, 1));
+  writeFileSync(join(OUT, `calibration${suffix}.json`), JSON.stringify(Object.fromEntries(Object.entries(cal).map(([k, v]) => [k, summarise(v)])), null, 1));
+  writeFileSync(join(OUT, `noise-lab${suffix}.json`), JSON.stringify(rows, null, 1));
   const lines = ['| policy | emu | false int. % (≤2) | yield ≤300 ms % (≥95) | yield p50 ms | no reply in pause % (≥90) | booking % (≥95) | overlap>500 ms % (0) | question reply p50 ms |', '|---|---|---|---|---|---|---|---|---|'];
-  for (const emu of EMU_SCALES) for (const p of policies) {
+  for (const emu of emus) for (const p of policies) {
     const t = targets(rows, p.id, emu);
     lines.push(`| ${p.id} | ${emu} | ${t.falseInterruptPct} | ${t.yield300Pct ?? '-'} | ${t.yieldP50 ?? '-'} | ${t.pauseNoReplyPct ?? '-'} | ${t.bookingPct ?? '-'} | ${t.overlap500Pct} | ${t.replyP50 ?? '-'} |`);
   }
   const detail = ['', '| policy | emu | bed | SNR | scenario | n | pass % | false int. % | yield p50/p90 | ≤300 % | reply p50/p90 | jump-in % | booked % | overlap>500 % | phantom |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|'];
   for (const r of rows) detail.push(`| ${r.policy} | ${r.emu} | ${r.bed} | ${r.snr} | ${r.scenario} | ${r.n} | ${r.passPct} | ${r.falseIntPct} | ${r.yieldP50 ?? '-'}/${r.yieldP90 ?? '-'} | ${r.yield300Pct ?? '-'} | ${r.replyP50 ?? '-'}/${r.replyP90 ?? '-'} | ${r.jumpInPct ?? '-'} | ${r.completedPct ?? '-'} | ${r.overlap500Pct} | ${r.phantom} |`);
-  const md = `# Noise lab report (${FULL ? 'full' : 'fast'})\n\nTargets at hospital babble, 5 dB SNR:\n\n${lines.join('\n')}\n${detail.join('\n')}\n`;
-  writeFileSync(join(OUT, 'noise-lab.md'), md);
-  console.log(`\n${lines.join('\n')}\n\n(${rows.length} rows, ${((Date.now() - t0) / 1000).toFixed(0)} s; detail in test/noise-lab/report/noise-lab.md)`);
-}, 3_600_000);
+  const md = `# Noise lab report (${REAL ? 'real STT' : FULL ? 'full' : 'fast'})\n\nTargets at hospital babble, 5 dB SNR:\n\n${lines.join('\n')}\n${detail.join('\n')}\n`;
+  writeFileSync(join(OUT, `noise-lab${suffix}.md`), md);
+  console.log(`\n${lines.join('\n')}\n\n(${rows.length} rows, ${((Date.now() - t0) / 1000).toFixed(0)} s, ${(audioSeconds / 60).toFixed(1)} min of call audio; detail in test/noise-lab/report/noise-lab${suffix}.md, calibration in calibration${suffix}.json)`);
+}, 4 * 3_600_000);

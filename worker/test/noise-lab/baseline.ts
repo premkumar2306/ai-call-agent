@@ -7,7 +7,7 @@
 // Durable Object can't run outside workerd. Keep it in step with call-relay.ts until the engine
 // replaces both.
 
-import { createDeepgramSTT, isBackchannel, isBackchannelLow, isDiscourseOnly, isEchoOf, bargeInDecision, type BargeDecision, type EndInfo, type Stt } from '../../src/durable-objects/stt-deepgram';
+import { createDeepgramSTT, createDeepgramFluxSTT, isBackchannel, isBackchannelLow, isDiscourseOnly, isEchoOf, bargeInDecision, type BargeDecision, type EndInfo, type Stt } from '../../src/durable-objects/stt-deepgram';
 import { createSarvamSTT } from '../../src/durable-objects/stt-sarvam';
 import { PATIENT_ENDPOINTING_MS, type InterruptionLevel, type VoiceLanguage } from '../../src/services/voice-language';
 import type { Policy, PolicyIO } from './sim';
@@ -18,7 +18,7 @@ const PATIENT_SETTLE_MS = 500;
 const CONTINUATION_MS = 2000;
 const ECHO_TAIL_MS = 1500;
 
-export interface BaselineConfig { stt: 'deepgram' | 'sarvam'; level: InterruptionLevel; endpointing: 'normal' | 'patient'; lang: VoiceLanguage }
+export interface BaselineConfig { stt: 'deepgram' | 'sarvam' | 'flux'; level: InterruptionLevel; endpointing: 'normal' | 'patient'; lang: VoiceLanguage }
 
 export function baselinePolicy(cfg: BaselineConfig): Policy {
   let io!: PolicyIO;
@@ -96,7 +96,10 @@ export function baselinePolicy(cfg: BaselineConfig): Policy {
           onBargeDecision: (d: BargeDecision) => { lastVerdict = d; },
           interimBargeIn: false,
         };
-        stt = cfg.stt === 'sarvam'
+        stt = cfg.stt === 'flux'
+          // DG_MODEL=flux-general-en in production: Deepgram's end-of-turn model, today's Flux path.
+          ? await createDeepgramFluxSTT({ ...common, model: 'flux-general-en' }, handleTranscript, handleSpeechStart)
+          : cfg.stt === 'sarvam'
           ? await createSarvamSTT({ ...common, language: cfg.lang, settleMs: cfg.endpointing === 'patient' ? PATIENT_SETTLE_MS : 0 }, handleTranscript, handleSpeechStart)
           : await createDeepgramSTT({ ...common, voiceLanguage: cfg.lang, language: cfg.lang === 'en' ? 'en' : 'multi', endpointingMs: cfg.endpointing === 'patient' ? PATIENT_ENDPOINTING_MS : undefined }, handleTranscript, handleSpeechStart);
       } finally {

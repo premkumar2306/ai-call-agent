@@ -12,18 +12,37 @@ import { mulawToLinear } from '../../src/durable-objects/audio';
 
 const F = 320;   // 20 ms at 16 kHz
 
+let denoise: { processFrame(f: Float32Array): number } | undefined;
+let rnCpuMs = 0, rnFrames = 0;
+/** RNNoise on 8 kHz telephone audio: ×6 to 48 kHz, 10 ms frames, back to 8 kHz. */
+function rnnoise8k(f: Float32Array): Float32Array {
+  const up = new Float32Array(f.length * 6);
+  for (let i = 0; i < up.length; i++) { const p = i / 6, j = Math.floor(p), a = p - j; up[i] = ((f[j] ?? 0) * (1 - a) + (f[j + 1] ?? f[j] ?? 0) * a) * 32768; }
+  const t = performance.now();
+  for (let o = 0; o + 480 <= up.length; o += 480) denoise!.processFrame(up.subarray(o, o + 480));
+  rnCpuMs += performance.now() - t; rnFrames++;
+  const lp = biquad(up, 'lowpass', 3400, 0.707, 0, 48000);
+  const out = new Float32Array(f.length);
+  for (let i = 0; i < out.length; i++) out[i] = lp[i * 6]! / 32768;
+  return out;
+}
+
 function frames8k(x: Float32Array): Float32Array[] {
   const ch = new TelephoneChannel(), out: Float32Array[] = [];
   for (let i = 0; i + F <= x.length; i += F) {
     const m = ch.frame(x.subarray(i, i + F));
     const f = new Float32Array(m.length); for (let k = 0; k < m.length; k++) f[k] = mulawToLinear(m[k]!) / 32768;
-    out.push(f);
+    out.push(denoise ? rnnoise8k(f) : f);
   }
   return out;
 }
 const dB = (f: Float32Array) => { let s = 0; for (const v of f) s += v * v; return 10 * Math.log10(s / f.length + 1e-10); };
 
-it.skipIf(process.env.NOISE_LAB_FEATURES !== '1')('features', () => {
+it.skipIf(process.env.NOISE_LAB_FEATURES !== '1')('features', async () => {
+  if (process.env.RNNOISE) {
+    const { Rnnoise } = await import(process.env.RNNOISE);
+    denoise = (await Rnnoise.load()).createDenoiseState();
+  }
   const snr = Number(process.env.SNR ?? 5);
   const bed = makeBed((process.env.BED ?? 'hospital') as never, 90, 1);
   const bed2 = makeBed((process.env.BED ?? 'hospital') as never, 90, 2);
@@ -83,5 +102,6 @@ it.skipIf(process.env.NOISE_LAB_FEATURES !== '1')('features', () => {
       out.push(`${names[f]} FA/frame ${fa}: th ${th.toFixed(1)} → interrupt ${det('interrupt')}% backchannel ${det('backchannel')}% other ${det('other')}%`);
     }
   }
-  writeFileSync('/tmp/claude-0/s/596088445083/scratchpad/features.txt', out.join('\n'));
+  if (denoise) out.push(`rnnoise cpu ${(rnCpuMs / rnFrames).toFixed(3)} ms per 20 ms frame`);
+  writeFileSync(process.env.FEATURES_OUT ?? 'test/noise-lab/report/features.txt', out.join('\n'));
 }, 600_000);

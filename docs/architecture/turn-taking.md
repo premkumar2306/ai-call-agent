@@ -40,12 +40,12 @@ Two policies, each run on 24 trials per scenario. The emulator's spurious-word r
 |---|---|---|---|
 | false interruptions, % of agent turns (target ≤ 2) | 20.6 (18.8–29.0) | 34.1 (31.7–38.8) | 34.8 (29.4–46.8) |
 | real interruption yielded within 300 ms (≥ 95%) | 0% (p50 3.4 s) | 0% (p50 0.84 s) | 4% (p50 3.8 s) |
-| no reply into a 1.2 s mid-thought pause (≥ 90%) | 87.5 (79–92) | 95.8 (all) | 41.7 (17–58) |
+| no reply into a 1.2 s mid-thought pause (≥ 90%) | 100 (all) | 100 (all) | 50 (21–79) |
 | booking completed (≥ 95%) | 91.7 (62.5–100) | 87.5 (79–96) | 91.7 (67–96) |
 | runs with an overlap > 500 ms (0) | 100% | 96% | 100% |
 | reply after a finished question, p50 / p90 | 1060 / 1060 ms | 1060 / 2590 ms | 1900 / 2540 ms |
 
-Breakdown for `today-in`: cut off by a backchannel ("haan", "okay ji") in 25% of runs, by a nearby person or an aside in 100%, and by babble alone in 4%. At 20 dB (a quiet room), `today-us` still replies into a mid-thought pause in 67% of runs: the 250 ms endpoint plus the 400 ms statement hold is shorter than the 1.2 s pause. `today-sarvam` answers background speech when nobody spoke to it ("phantom replies"): 207 of them in 24 bookings.
+Breakdown for `today-in`: cut off by a backchannel ("haan", "okay ji") in 25% of runs, by a nearby person or an aside in 100%, and by babble alone in 4%. The pause passes at 5 dB only by accident: babble stops Deepgram's silence endpoint, so UtteranceEnd (1 s) plus the holds outlast the pause. In a quiet room (20 dB), `today-us` replies into the pause in 67% of runs: the 250 ms endpoint plus the 400 ms statement hold is shorter than 1.2 s. `today-sarvam` answers background speech when nobody spoke to it ("phantom replies"): 207 of them in 24 bookings.
 
 Reading it: at the India default (LOW), the agent cannot yield fast: two recognised words are needed, so p50 is about 0.8 s and never within 300 ms. Meanwhile babble and a nearby voice still produce two "confident" words often enough to cut it off. At the US default, interim barge-in is off, so the agent talks over a real interruption until the final transcript arrives, 2–3.5 s later. In babble, Deepgram's silence endpoint doesn't come and UtteranceEnd does, so replies start 1 s after the caller stops. These two failure modes are the owner's complaint, reproduced.
 
@@ -66,7 +66,7 @@ Acoustic onset (200 ms average above max(median + 6 dB, p99 + 1 dB)) **pauses** 
 |---|---|---|
 | false interruptions | 15.3% (16.6–19.8) | 34.1% |
 | yield within 300 ms | **91.7%, p50 131 ms** (the same at 0.5× and 2×: the acoustic path doesn't depend on the emulator) | 0% |
-| no reply in the pause | 83.3% | 95.8% |
+| no reply in the pause | 100% | 100% |
 | booking completed | 87.5% (75–100) | 87.5% |
 | runs with overlap > 500 ms | 37.5% | 96% |
 | unconfirmed pauses per agent turn | 0.38 on babble alone, 1.75 with two backchannels | — |
@@ -201,7 +201,7 @@ Measured in the lab at hospital babble, 5 dB, the same suite before and after; a
 |---|---|---|---|
 | false interruption ≤ 2% of agent turns | 34.1% | 15.3% | the directed-speech gate plus confirmation |
 | yield ≤ 300 ms in ≥ 95% | 0% (p50 837 ms) | 91.7% (p50 131 ms) | the onset with a per-call threshold |
-| no reply in a 1.2 s mid-thought pause ≥ 90% | 95.8% | 83.3% | the end-of-turn judge |
+| no reply in a 1.2 s mid-thought pause ≥ 90% | 100% at 5 dB (in a quiet room: 100% India, 33% US) | 100% at 5 dB | the end-of-turn judge |
 | booking completion ≥ 95% | 87.5% | 87.5% | all of the above plus read-back |
 | no overlap > 500 ms | 96% of runs have one | 37.5% of runs have one | yield plus hold rules |
 
@@ -222,6 +222,6 @@ Each PR: lab before/after against the targets, existing checks green, behaviour 
 ## 7. Asks for the owner
 
 1. **Accept "pause, then confirm or resume" as the meaning of yield.** At 250 ms a backchannel and an interruption sound the same (§1.4); a pause that resumes within about 0.5 s is how people handle overlap. The alternative is a 0.6–0.9 s word-based yield.
-2. **Permission to add and run two small WASM packages in the lab** (`@echogarden/fvad-wasm`, `@jitsi/rnnoise-wasm` or `@shiguredo/rnnoise-wasm`). This session's auto-permission check refused it, so the VAD and noise-suppression evaluation is not done.
-3. **Real calls for calibration**: since #134 only one call has been stored, without descriptors. Five to ten test calls in a noisy room (see `docs/noisy-room-test.md`, in PR 1) before and after would let the emulator be fitted to real numbers.
+2. **A permission rule for running third-party WASM in this session.** The auto-permission check refused running `@jitsi/rnnoise-wasm` and `@echogarden/fvad-wasm` in the lab, even after the owner said to run it. So the VAD and noise-suppression evaluation is not done. Found so far: `@shiguredo/rnnoise-wasm` is a browser-only build that doesn't load in Node or Workers, so `@jitsi/rnnoise-wasm` (Emscripten, 112 kB WASM) is the candidate. The lab has the hook (`RNNOISE=<module> NOISE_LAB_FEATURES=1`), so the owner can also run it locally.
+3. **Real-STT calibration run**: `npm run noise:lab -- --real [--flux]` on the owner's Mac (keys from the repo-root `.env`; about 25 min and about $0.25; see `docs/noisy-room-test.md`). It writes `calibration-real.json` (numbers only) to fit the emulator, plus 5–10 noisy-room phone calls before and after.
 4. **CI**: `noise:lab` needs `apt-get install espeak-ng` on the CI runner (about 10 s).

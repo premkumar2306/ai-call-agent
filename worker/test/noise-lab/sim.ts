@@ -11,6 +11,7 @@ import { SR, activeRms, db, fromDb, rng } from './dsp';
 import { TelephoneChannel } from './channel';
 import { AGENT, speak, type Clip } from './speech';
 import type { Bed } from './noise';
+import { SttTap } from './tap';
 import { DeepgramEmulator, SarvamEmulator, type Emulator, type EmuParams } from './stt-emulator';
 
 export const FRAME_MS = 20;
@@ -104,6 +105,8 @@ export interface RunConfig {
   stt: 'deepgram' | 'sarvam';
   emu?: Partial<EmuParams>;
   seed: number;
+  /** --real: the provider's real socket instead of the emulator's, and frames paced in real time. */
+  realFetch?: typeof fetch;
 }
 
 export class Sim {
@@ -120,6 +123,8 @@ export class Sim {
   private audioEndAt = -1e9;
   private emu: Emulator;
   readonly r: () => number;
+  /** Numbers-only record of the STT's messages (calibration). */
+  readonly tap = new SttTap(() => this.t);
   /** Frame energies of the caller (directed or not) and of everything else, for the emulator's per-word SNR. */
   readonly callerE: number[] = [];
   readonly interfE: number[] = [];
@@ -196,13 +201,18 @@ export class Sim {
         if (out?.caller) for (const u of out.caller) this.schedule(u);
         if (out?.reply) { this.pendingReply = { at: this.t + REPLY_LATENCY_MS, text: out.reply }; this.replyRequestedAt = this.t; }
       },
-      fetch: (async (url: string) => ({ webSocket: this.emu.socket(String(url)), status: 101 })) as unknown as typeof fetch,
+      fetch: (async (url: string) => {
+        const res: any = this.cfg.realFetch ? await this.cfg.realFetch(url) : { webSocket: this.emu.socket(String(url)), status: 101 };
+        this.tap.wrap(res.webSocket);
+        return res;
+      }) as unknown as typeof fetch,
     };
   }
 
   async run(): Promise<SimEvent[]> {
     const io = this.io();
     await this.policy.open(io);
+    const wall0 = Date.now();
     const n = Math.floor(this.script.seconds * 1000 / FRAME_MS);
     const bed = this.cfg.bed.audio, off = Math.floor(this.cfg.bedOffset * SR);
     const delay = ECHO_DELAY_MS / 1000 * SR;
@@ -248,7 +258,10 @@ export class Sim {
       const mulaw = this.channel.frame(x);
       this.policy.audio(mulaw);
       this.emu.tick(this.t / 1000, mulaw);
-      await vi.advanceTimersByTimeAsync(FRAME_MS);
+      if (this.cfg.realFetch) {
+        const due = wall0 + (k + 1) * FRAME_MS;
+        await new Promise(r => setTimeout(r, Math.max(0, due - Date.now())));
+      } else await vi.advanceTimersByTimeAsync(FRAME_MS);
     }
     this.policy.close();
     return this.events;

@@ -1,0 +1,52 @@
+# Noisy-room test (owner)
+
+Two checks: the noise lab against the **real** Deepgram STT on your Mac, and real phone calls in a noisy room. Do both before and after each turn-taking PR, and compare. Nothing here records or uploads audio or transcripts, and no keys are printed.
+
+## 1. Noise lab with the real STT (`--real`)
+
+Needs: Node 20+, `espeak-ng` (`brew install espeak-ng`), and `DEEPGRAM_API_KEY` in the repo-root `.env` or in `worker/.dev.vars`. Add `SARVAM_API_KEY` there too for `--sarvam`.
+
+```
+cd worker
+npm ci
+npm run noise:lab -- --real                    # Deepgram nova-3: US settings, India settings, prototype/engine
+npm run noise:lab -- --real --flux             # also Deepgram Flux (flux-general-en), today's Flux path
+npm run noise:lab -- --real --sarvam           # also Sarvam Saaras (Hindi lines)
+npm run noise:lab -- --real --trials=2         # quicker, rougher
+```
+
+What it does: the same mixed scenarios as the offline lab (hospital babble at 5 dB plus a quiet-room reference at 20 dB; caller speech, backchannels, interruptions, a 1.2 s pause, side talk, a question and a booking). The audio is streamed **in real time** through the production STT model and parameters. The policies (today's logic, and the engine once it lands) decide on the real results.
+
+If a key is missing, it stops at once with "noise:lab --real needs DEEPGRAM_API_KEY …".
+
+| run | call audio | wall time | Deepgram cost (pay-as-you-go list price, check your plan) |
+|---|---|---|---|
+| `--real` (3 policies) | about 24 min | about 25 min | about $0.20–0.30 |
+| `--flux` | +8 min | +8 min | +about $0.10 |
+| `--sarvam` | +8 min | +8 min | a few rupees |
+| `--trials=2` | about half | about half | about half |
+
+Output (in `worker/test/noise-lab/report/`, gitignored):
+- `noise-lab-real.md`: the target table (false interruptions, yield within 300 ms, no reply in the pause, booking, overlap, reply latency) per policy, plus per-scenario detail.
+- `calibration-real.json`: what the real STT did, as numbers only. Per STT and condition: spurious words per minute without caller speech and their confidence; caller word recall and confidence; first interim after onset; endpoint delay and how often `speech_final` (not UtteranceEnd) closed the utterance. Compare it with the offline `calibration.json`. **Please send me `calibration-real.json` and `noise-lab-real.md`**: the emulator gets refitted from them (`stt-emulator.ts`, `DEFAULT_EMU`), and the offline CI numbers then stand for the real thing.
+
+## 2. Real calls in a noisy room
+
+Setup: a phone on speaker or handset, about 1 m from a TV or a laptop playing a crowd/babble video (a hospital waiting room, a café) at a level where you need to raise your voice a little. Call the business line, for jas_dental the Twilio number.
+
+Per call (5–10 calls), do all of these at least once:
+1. Stay silent for a whole agent reply. It should not stop or cut itself off.
+2. Say "haan" or "okay" mid-reply. It may pause briefly, then carry on. It should not drop the reply.
+3. Interrupt mid-reply with "wait, I need Tuesday instead". It should stop at once, then answer the change without repeating what it was saying.
+4. Start a sentence, pause about a second ("I want to book for… my daughter on Friday"). It should not jump in.
+5. Ask a question and finish it. It should answer promptly.
+6. Have someone next to you say a sentence to you while the agent speaks. It should not stop.
+7. Book an appointment end to end.
+
+Then, from `worker/`:
+
+```
+WORKER_URL=https://<worker> ADMIN_KEY=… npm run voice:report -- --business jas_dental --days 1
+```
+
+Note the interruptions, the clear times (caller speech → stop), withdrawn replies, first-audio gaps and the barge-in descriptors (voiced ms, confidence, noise floor). Run the same calls and the report before and after the change is switched on for the business, and keep the two reports side by side.
