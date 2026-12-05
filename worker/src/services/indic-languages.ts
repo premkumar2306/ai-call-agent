@@ -163,7 +163,12 @@ export const CANNED: Record<'unsupported' | 'media' | 'voiceFailed' | 'rateLimit
 // Template bodies: same parameters, in the same order, as the English ones.
 // {{1}} business; confirmation/reminder/cancellation/no_show: {{2}} service, {{3}} when;
 // recall: {{2}} "6 months", {{3}} service; review_request: {{2}} link.
-export const TEMPLATE_BODIES: Record<'confirmation' | 'reminder' | 'cancellation' | 'missed_call' | 'recall' | 'no_show' | 'review_request', Record<DravidianLang, string>> = {
+export const TEMPLATE_BODIES: Record<'confirmation' | 'reminder' | 'cancellation' | 'missed_call' | 'recall' | 'no_show' | 'review_request' | 'call_followup', Record<DravidianLang, string>> = {
+  call_followup: {
+    kn: 'ನಮಸ್ಕಾರ, {{1}} ಗೆ ಕರೆ ಮಾಡಿದ್ದಕ್ಕೆ ಧನ್ಯವಾದಗಳು. ಬುಕ್ ಮಾಡಲು, ಸಮಯ ಬದಲಾಯಿಸಲು ಅಥವಾ ಏನಾದರೂ ಕೇಳಲು ಇಲ್ಲೇ WhatsApp ನಲ್ಲಿ ಉತ್ತರಿಸಿ. ಸಂದೇಶಗಳನ್ನು ನಿಲ್ಲಿಸಲು STOP ಎಂದು ಕಳುಹಿಸಿ.',
+    te: 'నమస్కారం, {{1}} కి కాల్ చేసినందుకు ధన్యవాదాలు. బుక్ చేయడానికి, సమయం మార్చడానికి లేదా ఏదైనా అడగడానికి ఇక్కడే WhatsApp లో రిప్లై చేయండి. మెసేజ్‌లు ఆపడానికి STOP అని పంపండి.',
+    ta: 'வணக்கம், {{1}} க்கு அழைத்ததற்கு நன்றி. புக் செய்ய, நேரத்தை மாற்ற அல்லது எதையும் கேட்க இங்கேயே WhatsApp இல் பதில் அனுப்புங்கள். செய்திகளை நிறுத்த STOP என்று அனுப்புங்கள்.',
+  },
   confirmation: {
     kn: 'ನಮಸ್ಕಾರ, {{1}} ಇಂದ. ನಿಮ್ಮ {{2}} {{3}} ಕ್ಕೆ ಖಚಿತವಾಗಿದೆ. ಬದಲಾಯಿಸಬೇಕಾದರೆ ಇಲ್ಲೇ ಉತ್ತರಿಸಿ. ಸಂದೇಶಗಳನ್ನು ನಿಲ್ಲಿಸಲು STOP ಎಂದು ಕಳುಹಿಸಿ.',
     te: 'నమస్కారం, {{1}} నుండి. మీ {{2}} {{3}} కి ఖరారైంది. మార్చాలంటే ఇక్కడే రిప్లై చేయండి. మెసేజ్‌లు ఆపడానికి STOP అని పంపండి.',

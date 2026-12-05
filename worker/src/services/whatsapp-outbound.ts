@@ -59,19 +59,19 @@ export async function optedOut(env: Env, businessType: string, phoneHash: string
 
 // ── Per-business switches ────────────────────────────────────────────────────
 
-export interface WaBusinessSettings { reminders: boolean; missedCallFollowup: boolean }
+export interface WaBusinessSettings { reminders: boolean; missedCallFollowup: boolean; everyCallWhatsapp: boolean }
 
 export async function getBusinessSettings(env: Env, businessType: string): Promise<WaBusinessSettings> {
-  const row = await env.DB.prepare('SELECT reminders, missed_call_followup FROM wa_business_settings WHERE business_type = ?')
-    .bind(businessType).first<{ reminders: number; missed_call_followup: number }>().catch(() => null);
-  return { reminders: !!row?.reminders, missedCallFollowup: !!row?.missed_call_followup };
+  const row = await env.DB.prepare('SELECT reminders, missed_call_followup, every_call_whatsapp FROM wa_business_settings WHERE business_type = ?')
+    .bind(businessType).first<{ reminders: number; missed_call_followup: number; every_call_whatsapp: number }>().catch(() => null);
+  return { reminders: !!row?.reminders, missedCallFollowup: !!row?.missed_call_followup, everyCallWhatsapp: !!row?.every_call_whatsapp };
 }
 
 export async function setBusinessSettings(env: Env, businessType: string, patch: Partial<WaBusinessSettings>): Promise<WaBusinessSettings> {
   const next = { ...(await getBusinessSettings(env, businessType)), ...patch };
-  await env.DB.prepare(`INSERT INTO wa_business_settings (business_type, reminders, missed_call_followup, updated_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT (business_type) DO UPDATE SET reminders = excluded.reminders, missed_call_followup = excluded.missed_call_followup, updated_at = excluded.updated_at`)
-    .bind(businessType, next.reminders ? 1 : 0, next.missedCallFollowup ? 1 : 0, Date.now()).run();
+  await env.DB.prepare(`INSERT INTO wa_business_settings (business_type, reminders, missed_call_followup, every_call_whatsapp, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (business_type) DO UPDATE SET reminders = excluded.reminders, missed_call_followup = excluded.missed_call_followup, every_call_whatsapp = excluded.every_call_whatsapp, updated_at = excluded.updated_at`)
+    .bind(businessType, next.reminders ? 1 : 0, next.missedCallFollowup ? 1 : 0, next.everyCallWhatsapp ? 1 : 0, Date.now()).run();
   return next;
 }
 
@@ -117,6 +117,7 @@ export function previews(meta: SectorMeta | null | undefined, businessName: stri
     missed_call: fillTemplate(defaultFor('missed_call').body[lang], [businessName]),
     recall: fillTemplate(defaultFor('recall').body[lang], [businessName, monthsText(6, lang), sample]),
     no_show: fillTemplate(defaultFor('no_show').body[lang], p3),
+    call_followup: fillTemplate(defaultFor('call_followup').body[lang], [businessName]),
     review_request: fillTemplate(defaultFor('review_request').body[lang], [businessName, 'https://g.page/r/…/review']),
   };
 }
@@ -278,5 +279,37 @@ export async function missedCallFollowUp(env: Env, opts: {
   });
   if (outcome === 'whatsapp' || outcome === 'whatsapp_text') await env.CACHE.put(custKey, '1', { expirationTtl: FOLLOWUP_COOLDOWN_SECONDS });
   console.log(`[wa:missed_call:${opts.businessType}] ${reason}: ${outcome}`);
+  return outcome;
+}
+
+// ── WhatsApp after every call ────────────────────────────────────────────────
+
+export const CALL_WA_COOLDOWN_SECONDS = 86400;
+
+/**
+ * Per business (off by default): every call that ends with a known caller
+ * gets one WhatsApp message. A booking already sent its confirmation, and a
+ * missed-call follow-up already went out, so those calls are skipped; the
+ * rest get the generic "thanks for calling, reply here" message. Opt-outs
+ * are respected by sendEventMessage. At most once a day per caller.
+ */
+export async function everyCallWhatsapp(env: Env, opts: {
+  businessType: string; callSid: string; callerPhone?: string | null; phoneHash: string; startedAtSec: number; alreadySent: boolean;
+}): Promise<SendOutcome | 'off' | 'not_needed'> {
+  if (!opts.callerPhone || opts.phoneHash.startsWith('synthetic-')) return 'not_needed';
+  if (!(await getBusinessSettings(env, opts.businessType)).everyCallWhatsapp) return 'off';
+  if (opts.alreadySent) return 'not_needed';
+  const booked = !!(await env.DB.prepare('SELECT 1 FROM orders WHERE customer_id_hashed = ? AND business_type = ? AND created_at >= ? LIMIT 1')
+    .bind(opts.phoneHash, opts.businessType, opts.startedAtSec - 5).first().catch(() => null));
+  if (booked) return 'not_needed';
+  const custKey = `wa:call:${opts.businessType}:${opts.phoneHash}`;
+  if (await env.CACHE.get(custKey)) return 'skipped:recent';
+  const meta = await getSector(env, opts.businessType);
+  const outcome = await sendEventMessage(env, {
+    event: 'call_followup', businessType: opts.businessType, phone: opts.callerPhone, phoneHash: opts.phoneHash,
+    params: [meta?.name ?? opts.businessType], lang: langOf(meta),
+  });
+  if (outcome === 'whatsapp' || outcome === 'whatsapp_text') await env.CACHE.put(custKey, '1', { expirationTtl: CALL_WA_COOLDOWN_SECONDS });
+  console.log(`[wa:call_followup:${opts.businessType}] ${outcome}`);
   return outcome;
 }
