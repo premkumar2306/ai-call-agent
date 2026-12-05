@@ -38,3 +38,22 @@ So the largest single block we control is **our own end-of-turn hold** (≈400�
 6. **Cartesia WebSocket** (streaming text in, audio out, word timestamps): measured Cartesia first byte is already 140 ms p50, so the latency gain is ≤ ~100 ms. Worth doing for word timing (coordinate with the word-level timing workstream), not for latency. Needs keys → staging.
 
 Also worth knowing: the clock starts at the STT end signal, so it never shows Deepgram endpointing or Sarvam's VAD tail. A caller-side number needs either a handset recording or a VAD stamp from the media stream.
+
+## How speculation works per provider (PR #146)
+
+Common path (`call-relay.ts`): when an STT adapter *starts* holding a finished transcript it calls `onTentative(text)`. The relay runs a normal turn on it behind a gate: the model runs and the first TTS request is sent, but no audio plays, no tool runs and nothing enters history. Same text released → the gate opens and the ready audio plays (`[spec] adopted`). Caller continues (`onTentativeCancel`), different text, or 5 s without a release → the requests are aborted and the turn is dropped from metrics (`[spec] discarded (why)`). Never while the agent is speaking, on echo or filler-only words, or in engine mode.
+
+| | Sarvam STT | Deepgram nova-3 | Deepgram Flux |
+|---|---|---|---|
+| End-of-speech contract | VAD `END_SPEECH`, then one final transcript (~430 ms); no interims | interims, `speech_final` after endpointing (700 ms patient), `UtteranceEnd` | `EagerEndOfTurn` → `TurnResumed` / `EndOfTurn` |
+| Turns held (so speculated) | every turn on patient (500 ms settle; 900 ms dangling) | 4+ word statements (400 ms) and dangling ones (900 ms); short answers aren't held | none (no adapter hold) |
+| Speculation starts | at the transcript | at `speech_final` when a hold starts | not wired yet (would be `EagerEndOfTurn`) |
+| Cancelled by | `START_SPEECH` (VAD: noise can cancel) or a new transcript | an interim with words or `SpeechStarted` | `TurnResumed` |
+| Expected gain | ~500 ms, nearly every turn | ~400 ms on held turns, 0 on short ones | up to the endpointing delay |
+| Tested | unit + e2e | code read only: needs staging | — |
+
+Not recovered: Sarvam's own ~430 ms transcription time (only the acknowledgement item hides it) and Deepgram's endpointing before `speech_final` (needs interim or Flux speculation).
+
+TTS: Cartesia `/tts/bytes` and Sarvam `/text-to-speech/stream` are both one POST per sentence with streamed audio. The relay sends the POST during the hold and reads the body only once the gate opens, so first-byte time (Cartesia ~140 ms, Sarvam ~390 ms p50) is hidden in the hold; a discard aborts via `AbortSignal`. A Cartesia WebSocket would change this to cancelling a context on a long-lived socket and gating incoming frames: it needs its own speculation test. Untested: whether a provider cuts off a stream left unread for up to 900 ms (staging).
+
+Follow-ups: Flux `EagerEndOfTurn` speculation; speculation in engine mode; Deepgram unit/e2e coverage and a staging run measuring adoption vs. discard.
