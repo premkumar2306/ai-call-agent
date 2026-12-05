@@ -24,6 +24,7 @@
 // real win there was using the interim text rather than waiting for a final
 // Results message.)
 
+import { decodeMulaw, pcm16ToBytes } from './audio';
 import {
   type VoiceLanguage, type InterruptionLevel, wordsOf, endsSentence,
   HINDI_BACKCHANNEL_WORDS, HINDI_DANGLING_WORDS, HINDI_DISCOURSE_WORDS,
@@ -574,7 +575,8 @@ export async function createDeepgramSTT(
 // above: one EndOfTurn carries the whole turn.
 // https://developers.deepgram.com/docs/flux/nova-3-migration
 
-// Flux wants ~80 ms chunks; Twilio sends 20 ms (160 bytes of 8 kHz µ-law).
+// Flux wants ~80 ms chunks; Twilio sends 20 ms (160 bytes of 8 kHz µ-law). Sent as 16-bit PCM: Deepgram's
+// pages disagree on whether Flux accepts µ-law, while linear16 at 8 kHz is documented for it.
 const FLUX_CHUNK_BYTES = 640;
 
 export async function createDeepgramFluxSTT(
@@ -585,7 +587,7 @@ export async function createDeepgramFluxSTT(
   const { apiKey, model = 'flux-general-en', debug = false, minConfidence = 0.5, bargeInMinWords = 2, isEcho, onClose } = opts;
   if (!apiKey) throw new Error('Missing DEEPGRAM_API_KEY');
   const url = 'https://api.deepgram.com/v2/listen?' + new URLSearchParams({
-    model, encoding: 'mulaw', sample_rate: '8000',
+    model, encoding: 'linear16', sample_rate: '8000',
     eot_threshold: String(opts.eotThreshold ?? 0.7),
     eot_timeout_ms: String(opts.eotTimeoutMs ?? 3000),
   });
@@ -631,7 +633,7 @@ export async function createDeepgramFluxSTT(
           return;
         }
         console.log(`[dg flux] ⏱ end-of-turn (${msg.trigger ?? 'model'}): ${ms}ms — "${text}"`);
-        onTranscript(text, { signal: `flux_${msg.trigger ?? 'eot'}`, at: performance.now() });
+        onTranscript(text, { signal: `flux_${msg.trigger ?? 'eot'}`, at: performance.now(), confidence });
       }
     } catch (e: any) {
       console.error('[dg flux] parse error', e?.message || e);
@@ -649,7 +651,7 @@ export async function createDeepgramFluxSTT(
       next.set(new Uint8Array(buf), pending.length);
       if (next.length < FLUX_CHUNK_BYTES) { pending = next; return; }
       pending = new Uint8Array(0);
-      ws.send(next.buffer);
+      ws.send(pcm16ToBytes(decodeMulaw(next)));
     },
     close: () => {
       isOpen = false;
