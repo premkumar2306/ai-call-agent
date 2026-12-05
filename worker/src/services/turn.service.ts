@@ -375,6 +375,12 @@ export interface RunTurnOptions {
   /** Call-lifetime cache (CallRelay). Without one, history round-trips through KV. */
   cache?: CallCache;
   background?: Background;
+  /**
+   * Speculative start: the turn runs ahead of the caller's end-of-turn hold. Until this settles the turn must have no
+   * effect: no tool runs, nothing is committed to history. true = adopted (carry on as a normal turn); false = void
+   * (the turn returns uncommitted). CallRelay also holds the first audio back until it settles.
+   */
+  gate?: Promise<boolean>;
   /** Aborted when the caller barges in; stops the model stream and any further tool rounds. */
   signal?: AbortSignal;
   /**
@@ -481,6 +487,7 @@ export async function runTurn(
   let canned: string | null = null;
   if (guard) {
     const d = detectCallerSignal(utterance);
+    if (d && opts.gate && !(await opts.gate)) return { spokenResponse: '', history, interrupted: true, committed: false };
     if (d) {
       const strike = d.kind === 'abuse' ? 1 + priorUser.filter(t => detectCallerSignal(t)?.kind === 'abuse').length : 0;
       canned = guardrailReply(d.kind, replyLang(d, utterance, sectorMeta), sectorMeta, { strike });
@@ -620,6 +627,8 @@ export async function runTurn(
       }
 
       const toolBlocks = response.content.filter(b => b.type === 'tool_use') as Anthropic.ToolUseBlock[];
+      // A speculative turn never runs a tool (a booking is a real side effect) before it is adopted.
+      if (opts.gate && !(await opts.gate)) { interrupted = true; break; }
       // Tools are never aborted midway: a booking that reached D1 must be
       // recorded in history even if the caller talked over the reply.
       const executed = await Promise.all(toolBlocks.map(async (tb) => {
@@ -693,6 +702,8 @@ export async function runTurn(
     }
   }
   lap('runTurn total');
+  // Speculative: wait to be adopted before anything is recorded. Void = nothing was said, nothing is kept.
+  if (opts.gate && !(await opts.gate)) return { spokenResponse: '', history, interrupted: true, committed: false };
   if (blocked.length && !interrupted) {
     emit(CORRECTIONS[blocked[0]], true);
     finalText = spokenResponse;
