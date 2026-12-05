@@ -85,6 +85,10 @@ export class TurnTimeline {
   barge: BargeInfo = { decisions: 0, interrupts: 0, ttsDropped: 0, playedAfterClear: 0, skipped: [] };
   outcome = 'done';
   llm = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  /** End-of-turn hold: end-of-speech signal -> the transcript released to the turn (ms). Null when unknown. */
+  holdMs: number | null = null;
+  /** Speculative start (sectors.speculative_start): the reply began during the hold and was adopted. */
+  spec?: 'adopted';
   cachedAudio = false;
   audioCache: string | null = null;
 
@@ -126,6 +130,7 @@ export interface TurnRow {
   started_at: number; end_signal: string; endpointing_ms: number | null;
   t_speech_end: number; t_final: number | null; t_first_phrase: number | null; t_first_tts: number | null;
   t_first_sent: number | null; t_first_filler_sent: number | null; t_playback_done: number | null;
+  hold_ms?: number | null;
   tools: ToolTiming[];
   stt_audio_s: number; tts_chars: number; reply_used_cached_audio: boolean; audio_cache: string | null;
   llm_in: number; llm_out: number; llm_cache_read: number; llm_cache_write: number;
@@ -142,6 +147,7 @@ export function toRow(tl: TurnTimeline, c: TurnRowContext): TurnRow {
     t_first_sent: s.firstSent ?? null, t_first_filler_sent: s.firstFillerSent ?? null,
     // An interrupted reply was not played to its end, whatever the last echo was.
     t_playback_done: tl.bargeIn ? null : s.playbackDone ?? null,
+    hold_ms: tl.holdMs,
     tools: tl.tools,
     stt_audio_s: Math.round(tl.sttAudioS * 100) / 100, tts_chars: tl.ttsChars,
     reply_used_cached_audio: tl.cachedAudio, audio_cache: tl.audioCache,
@@ -151,7 +157,8 @@ export function toRow(tl: TurnTimeline, c: TurnRowContext): TurnRow {
   };
 }
 
-const diff = (a: number | null, b: number | null) => (a === null || b === null ? null : b - a);
+// Never negative: a speculative reply's phrase and audio can be ready before the hold releases (t_final).
+const diff = (a: number | null, b: number | null) => (a === null || b === null ? null : Math.max(0, b - a));
 
 /** Derived segment durations (ms); null when either end is missing. */
 export function segments(r: Pick<TurnRow, 't_speech_end' | 't_final' | 't_first_phrase' | 't_first_tts' | 't_first_sent'>) {
@@ -168,6 +175,7 @@ export function segments(r: Pick<TurnRow, 't_speech_end' | 't_final' | 't_first_
 export function timelineLog(r: TurnRow) {
   return {
     call: r.call_sid.slice(-8), n: r.turn_n, carrier: r.provider, sig: r.end_signal,
+    hold: r.hold_ms,
     t: { final: r.t_final, phrase: r.t_first_phrase, tts: r.t_first_tts, sent: r.t_first_sent, filler: r.t_first_filler_sent },
     seg: segments(r), tools: r.tools.map(t => `${t.name}:${t.end - t.start}${t.ok ? '' : '!'}`),
     stt_s: r.stt_audio_s, tts_chars: r.tts_chars, cached: r.reply_used_cached_audio, barge: r.barge_in, bargeWhy: r.barge?.reason, out: r.outcome,
@@ -176,7 +184,7 @@ export function timelineLog(r: TurnRow) {
 }
 
 const COLS = ['id', 'call_sid', 'business_type', 'provider', 'turn_n', 'started_at', 'end_signal', 'endpointing_ms',
-  't_speech_end', 't_final', 't_first_phrase', 't_first_tts', 't_first_sent', 't_first_filler_sent', 't_playback_done',
+  't_speech_end', 't_final', 't_first_phrase', 't_first_tts', 't_first_sent', 't_first_filler_sent', 't_playback_done', 'hold_ms',
   'tools', 'stt_audio_s', 'tts_chars', 'cached_audio', 'audio_cache', 'barge_in', 'outcome',
   'stt_provider', 'tts_provider', 'llm_model', 'sync_dtmf_at', 'llm_in', 'llm_out', 'llm_cache_read', 'llm_cache_write', 'barge', 'created_at'] as const;
 
@@ -187,7 +195,7 @@ export async function saveTurnRows(env: Env, rows: TurnRow[]): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
   await env.DB.batch(rows.map(r => env.DB.prepare(sql).bind(
     `${r.call_sid}:${r.turn_n}`, r.call_sid, r.business_type, r.provider, r.turn_n, r.started_at, r.end_signal, r.endpointing_ms,
-    r.t_speech_end, r.t_final, r.t_first_phrase, r.t_first_tts, r.t_first_sent, r.t_first_filler_sent, r.t_playback_done,
+    r.t_speech_end, r.t_final, r.t_first_phrase, r.t_first_tts, r.t_first_sent, r.t_first_filler_sent, r.t_playback_done, r.hold_ms ?? null,
     JSON.stringify(r.tools), r.stt_audio_s, r.tts_chars, r.reply_used_cached_audio ? 1 : 0, r.audio_cache, r.barge_in ? 1 : 0, r.outcome,
     r.stt_provider, r.tts_provider, r.llm_model, r.sync_dtmf_at, r.llm_in, r.llm_out, r.llm_cache_read, r.llm_cache_write, r.barge ? JSON.stringify(r.barge) : null, now,
   )));
@@ -204,6 +212,7 @@ export function fromDb(d: Record<string, any>): TurnRow {
     started_at: d.started_at, end_signal: d.end_signal, endpointing_ms: d.endpointing_ms ?? null,
     t_speech_end: d.t_speech_end, t_final: d.t_final ?? null, t_first_phrase: d.t_first_phrase ?? null, t_first_tts: d.t_first_tts ?? null,
     t_first_sent: d.t_first_sent ?? null, t_first_filler_sent: d.t_first_filler_sent ?? null, t_playback_done: d.t_playback_done ?? null,
+    hold_ms: d.hold_ms ?? null,
     tools, stt_audio_s: d.stt_audio_s, tts_chars: d.tts_chars, reply_used_cached_audio: !!d.cached_audio, audio_cache: d.audio_cache ?? null,
     llm_in: d.llm_in ?? 0, llm_out: d.llm_out ?? 0, llm_cache_read: d.llm_cache_read ?? 0, llm_cache_write: d.llm_cache_write ?? 0,
     barge_in: !!d.barge_in, outcome: d.outcome, barge,

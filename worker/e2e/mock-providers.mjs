@@ -29,7 +29,7 @@ export async function startMocks({ port = 0 } = {}) {
   const stuck = new Set();
   // Faults a scenario switches on: refuse the next N speech-socket upgrades, fail the next N
   // voice requests, slow every model reply.
-  const faults = { sttRefuse: 0, ttsFail: 0, llmDelayMs: 0 };
+  const faults = { sttRefuse: 0, ttsFail: 0, llmDelayMs: 0, ttsDelayMs: 0 };
   // Plivo account contents for GET Number/ and Application/:id/ (set by the run).
   const plivo = { numbers: [], apps: {} };
 
@@ -57,11 +57,13 @@ export async function startMocks({ port = 0 } = {}) {
       if (host === 'api.cartesia.ai' && path === '/tts/bytes') {
         const b = JSON.parse(body);
         if (faults.ttsFail > 0) { faults.ttsFail--; log.other.push({ host, path, failed: true }); return json(res, 503, { error: 'unavailable' }); }
+        if (faults.ttsDelayMs) await sleep(faults.ttsDelayMs);
         log.tts.push({ provider: 'cartesia', text: b.transcript, format: b.output_format, speed: b.generation_config?.speed, at: Date.now() });
         return audioResponse(res, b.transcript);
       }
       if (host === 'api.sarvam.ai' && path === '/text-to-speech/stream') {
         const b = JSON.parse(body);
+        if (faults.ttsDelayMs) await sleep(faults.ttsDelayMs);
         log.tts.push({ provider: 'sarvam', text: b.text, format: { codec: b.output_audio_codec, sample_rate: b.speech_sample_rate, language: b.language_code }, pace: b.pace, at: Date.now() });
         return audioResponse(res, b.text);
       }

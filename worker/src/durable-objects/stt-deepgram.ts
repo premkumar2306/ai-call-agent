@@ -49,6 +49,10 @@ export interface SttOptions {
   isEcho?: (text: string) => boolean;
   /** Extra wait (ms) after a complete statement of 4+ words, for a follow-up question. Default 400; 0 disables. */
   statementHoldMs?: number;
+  /** Speculative start: a finished transcript has started its hold and will be released as-is unless the caller continues. */
+  onTentative?: (text: string, end?: EndInfo) => void;
+  /** The caller continued (or the hold was merged into new speech): the tentative text is void. */
+  onTentativeCancel?: () => void;
   /** Any recognised caller speech (every interim) — e.g. to reset a silence timer mid-sentence. */
   onActivity?: () => void;
   /** Every interim: the utterance so far and its confidence (the turn-taking engine decides on it). */
@@ -291,7 +295,8 @@ export function fixPhoneNumbers(text: string): string {
 
 /** Which STT signal ended the caller's speech, and when it arrived (performance.now()). For the per-turn latency timeline. */
 /** `confidence` (0–1) and `speechMs` (voiced audio in the utterance) are set when the provider knows them. */
-export interface EndInfo { signal: string; at: number; confidence?: number; speechMs?: number }
+/** `holdMs`: how long the adapter held the finished transcript before releasing it (0 = none; absent = not measured). */
+export interface EndInfo { signal: string; at: number; confidence?: number; speechMs?: number; holdMs?: number }
 export type OnTranscript = (text: string, end?: EndInfo) => void;
 
 export interface Stt {
@@ -390,13 +395,17 @@ export async function createDeepgramSTT(
   let held = '';
   let endInfo: EndInfo | undefined;
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  let tentative = false;
+  let holdStartedAt = 0;
+  const cancelTentative = () => { if (tentative) { tentative = false; opts.onTentativeCancel?.(); } };
   const releaseHeld = () => {
     holdTimer = undefined;
+    tentative = false;
     const text = held;
     held = '';
     if (text) {
       console.log(`[dg stt] releasing held text: "${text}"`);
-      onTranscript(text, endInfo);
+      onTranscript(text, endInfo && { ...endInfo, holdMs: Math.round(performance.now() - holdStartedAt) });
     }
   };
 
@@ -427,6 +436,7 @@ export async function createDeepgramSTT(
     announced.clear();
     if (holdTimer) clearTimeout(holdTimer);
     holdTimer = undefined;
+    cancelTentative();
     const combined = [held, text].filter(Boolean).join(' ');
     // A finished statement of a few words is often followed by a question
     // after a breath ("…one or two off the road at a time. Is there a fleet
@@ -438,10 +448,12 @@ export async function createDeepgramSTT(
       held = combined;
       holdTimer = setTimeout(releaseHeld, incomplete ? incompleteHoldMs : statementHoldMs);
       if (debug) console.log(`[dg stt] holding ${statementHold && !incomplete ? 'statement' : 'incomplete'} "${combined}"`);
+      holdStartedAt = performance.now();
+      if (opts.onTentative) { tentative = true; opts.onTentative(combined, endInfo); }
       return;
     }
     held = '';
-    onTranscript(combined, endInfo);
+    onTranscript(combined, endInfo && { ...endInfo, holdMs: 0 });
   };
 
   ws.addEventListener('message', (event: MessageEvent) => {
@@ -454,7 +466,7 @@ export async function createDeepgramSTT(
         // Speaking again while a fragment is held: give the words time to
         // arrive (the interim clears the timer) rather than releasing the
         // fragment now — but not forever, in case it was only noise.
-        if (holdTimer) { clearTimeout(holdTimer); holdTimer = setTimeout(releaseHeld, 1500); }
+        if (holdTimer) { clearTimeout(holdTimer); holdTimer = setTimeout(releaseHeld, 1500); cancelTentative(); }
         announceSpeech('vad');
         return;
       }
@@ -485,7 +497,7 @@ export async function createDeepgramSTT(
             if (!lastText || finalized) utteranceStart = Date.now();
             // The caller carried on — the held fragment will be joined to
             // this utterance when it finalizes.
-            if (holdTimer) { clearTimeout(holdTimer); holdTimer = undefined; }
+            if (holdTimer) { clearTimeout(holdTimer); holdTimer = undefined; cancelTentative(); }
             if (finalized) segments = [];
             lastText = [...segments, text].join(' ');
             lastConfidence = confidence;

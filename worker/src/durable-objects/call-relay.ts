@@ -186,7 +186,28 @@ interface ActiveTurn {
   retracted?: boolean;
   // Latency timeline for this caller turn (not the greeting).
   tl?: TurnTimeline;
+  // Speculative start: settles true when the hold released with the same words (play), false when void.
+  // Audio is held back until then. `pending` = not adopted yet, so it is not "the assistant speaking".
+  gate?: Promise<boolean>;
+  pending?: boolean;
 }
+
+// A reply started on a finished transcript while the end-of-turn hold is still running (sectors.speculative_start).
+interface Speculation {
+  text: string;
+  /** carryOver before the turn consumed it, put back if the speculation is void. */
+  carry: string;
+  resolve: (ok: boolean) => void;
+  gate: Promise<boolean>;
+  turn?: ActiveTurn;
+  /** Set when the hold released with the same text (performance.now() and the adapter's measured hold). */
+  releasedAt?: number;
+  holdMs?: number;
+  discarded?: boolean;
+}
+
+// A speculative reply nobody adopted or cancelled within this long is dropped.
+const SPEC_MAX_MS = 5000;
 
 export class CallRelay extends DurableObject<Env> {
   // The carrier's media-stream socket (named for Twilio, the first carrier).
@@ -300,6 +321,10 @@ export class CallRelay extends DurableObject<Env> {
   // Settles once the business's voice settings are known (or the lookup failed).
   private voiceReady: Promise<void> = Promise.resolve();
 
+  // sectors.speculative_start for this business, and the reply currently running ahead of its hold.
+  private speculative = false;
+  private spec?: Speculation;
+
   private get ttsProvider(): TtsProvider {
     return this.tts ??= createTts(this.env, this.voice, this.tuning.rate);
   }
@@ -307,7 +332,7 @@ export class CallRelay extends DurableObject<Env> {
   // The assistant is thinking or audible — the window in which caller speech
   // is an interruption rather than a new turn.
   private get agentActive(): boolean {
-    return this.turnInFlight || this.pendingMarks.size > 0 || !!this.paused;
+    return (this.turnInFlight && !this.active?.pending) || this.pendingMarks.size > 0 || !!this.paused;
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -373,6 +398,8 @@ export class CallRelay extends DurableObject<Env> {
         // Mid-sentence speech must hold off "Are you still there?".
         onActivity: () => this.callerActive(),
         onClose: () => { if (gen === this.sttGen) this.handleSttDrop(); },
+        onTentative: (text, end) => this.startSpec(fixPhoneNumbers(text), end),
+        onTentativeCancel: () => this.discardSpec('caller continued'),
         incompleteHoldMs: numEnv(this.env.DG_INCOMPLETE_HOLD_MS),
         statementHoldMs: numEnv(this.env.DG_STATEMENT_HOLD_MS),
         debug: /^(1|true)$/i.test(this.env.DG_DEBUG ?? ''),
@@ -546,6 +573,7 @@ export class CallRelay extends DurableObject<Env> {
     const sttChanged = next.endpointing !== this.tuning.endpointing || next.turnTaking !== this.tuning.turnTaking;
     const rateChanged = next.rate !== this.tuning.rate;
     this.tuning = next;
+    this.speculative = !!meta?.speculativeStart;
     if (rateChanged) this.tts = undefined;   // recreated lazily at the new speed
     const gen = this.sttGen;
     applyVoice();
@@ -772,8 +800,10 @@ export class CallRelay extends DurableObject<Env> {
 
   private handleTranscript(text: string, end?: EndInfo) {
     const finalAt = performance.now();
+    if (this.spec && this.spec.text !== text) this.discardSpec('different text');
     if (!this.session || !this.twWs || this.endCallWhenDone) return;
     if (this.looksLikeEcho(text)) {
+      this.discardSpec('echo');
       console.log(`[turn] ignoring echo of our own audio: "${text.slice(0, 60)}"`);
       return;
     }
@@ -783,9 +813,13 @@ export class CallRelay extends DurableObject<Env> {
     // sentence. Keep it for their next utterance instead of answering it.
     if (!this.agentActive && isDiscourseOnly(text, this.voice.language)) {
       console.log(`[turn] holding filler words: "${text}"`);
+      this.discardSpec('filler words');
       this.carryOver = joinUtterances(this.carryOver, text);
       return;
     }
+
+    // The hold released with the words a reply is already running on: play it.
+    if (this.spec) { this.adoptSpec(end, finalAt); return; }
 
     // "Uh huh" / "okay" while the assistant is mid-reply is the caller
     // listening, not taking the turn — unless what they've heard so far
@@ -837,6 +871,60 @@ export class CallRelay extends DurableObject<Env> {
     this.startCallerTurn(text, end, finalAt);
   }
 
+  // ── Speculative start (sectors.speculative_start) ────────────────────────
+  // The STT adapter has a finished transcript and has started its end-of-turn hold. Start the reply now, play
+  // nothing, record nothing, run no tool; when the hold releases with the same words the reply is adopted (its
+  // audio is already buffered), otherwise it is aborted and dropped. Only while the assistant is idle.
+  private startSpec(text: string, end?: EndInfo) {
+    if (!this.speculative || this.engine || !this.session || !this.twWs || this.endCallWhenDone) return;
+    this.discardSpec('replaced');
+    if (this.agentActive || this.looksLikeEcho(text) || isDiscourseOnly(text, this.voice.language)) return;
+    let resolve!: (ok: boolean) => void;
+    const gate = new Promise<boolean>(r => { resolve = r; });
+    const spec: Speculation = { text, carry: this.carryOver, resolve, gate };
+    this.spec = spec;
+    setTimeout(() => { if (this.spec === spec) this.discardSpec('timeout'); }, SPEC_MAX_MS);
+    const gen = ++this.transcriptGen;
+    const receivedAt = Date.now();
+    this.turnChain = this.turnChain
+      .then(() => spec.discarded ? undefined : this.runOneTurn(text, gen, receivedAt, performance.now(), end, spec))
+      .catch(e => console.error('[turn chain]', e?.message || e));
+  }
+
+  private discardSpec(why: string) {
+    const spec = this.spec;
+    if (!spec) return;
+    this.spec = undefined;
+    spec.discarded = true;
+    this.carryOver = spec.carry;
+    spec.turn?.abort.abort();
+    spec.resolve(false);
+    console.log(`[spec] discarded (${why})`);
+  }
+
+  private adoptSpec(end: EndInfo | undefined, releasedAt: number) {
+    const spec = this.spec!;
+    this.spec = undefined;
+    spec.releasedAt = releasedAt;
+    spec.holdMs = end?.holdMs;
+    this.utteranceSignalAt = 0;
+    this.lastSkipKey = '';
+    if (spec.turn) this.adopt(spec, spec.turn);
+  }
+
+  private adopt(spec: Speculation, turn: ActiveTurn) {
+    turn.pending = false;
+    this.speakStartedAt = Date.now();
+    const tl = turn.tl;
+    if (tl) {
+      tl.stamps.final = tl.rel(spec.releasedAt);
+      tl.holdMs = spec.holdMs ?? null;
+      tl.spec = 'adopted';
+    }
+    console.log(`[spec] adopted (hold ${spec.holdMs ?? '?'}ms)`);
+    spec.resolve(true);
+  }
+
   // The caller's turn is complete: answer it (after any running turn settles).
   private startCallerTurn(text: string, end?: EndInfo, finalAt = performance.now()) {
     if (!this.session || !this.twWs || this.endCallWhenDone) return;
@@ -869,6 +957,8 @@ export class CallRelay extends DurableObject<Env> {
     if (res) this.ttsFailStreak = 0;
     else if (!signal.aborted && ++this.ttsFailStreak >= TTS_DOWN_AFTER) this.failCall('tts');
     if (res) this.meter.addTts(chunk.text); // the synthesis was requested, so it's billed
+    // Speculative turn: the audio is ready; it plays only once adopted (a void turn is aborted, so it falls out below).
+    if (res && turn.gate) await turn.gate;
     if (signal.aborted || !res) {
       // Nobody will read this body; release it rather than leak the stream.
       await res?.body?.cancel().catch(() => {});
@@ -919,10 +1009,10 @@ export class CallRelay extends DurableObject<Env> {
     if (this.active === turn) this.turnInFlight = false;
   }
 
-  private async runOneTurn(text: string, gen: number, receivedAt = Date.now(), finalAt = performance.now(), end?: EndInfo): Promise<void> {
+  private async runOneTurn(text: string, gen: number, receivedAt = Date.now(), finalAt = performance.now(), end?: EndInfo, spec?: Speculation): Promise<void> {
     // Newer speech arrived while this one was queued — fold it forward.
     if (gen !== this.transcriptGen) {
-      this.carryOver = joinUtterances(this.carryOver, text);
+      if (!spec) this.carryOver = joinUtterances(this.carryOver, text);
       return;
     }
     const utterance = joinUtterances(this.carryOver, text);
@@ -930,6 +1020,13 @@ export class CallRelay extends DurableObject<Env> {
 
     const turn = this.startTurn(false);
     const { signal } = turn.abort;
+    if (spec) {
+      turn.gate = spec.gate;
+      turn.pending = true;
+      spec.turn = turn;
+      // Any abort (hang-up, cap, discard) settles the gate so nothing waits on it forever.
+      signal.addEventListener('abort', () => spec.resolve(false), { once: true });
+    }
     const tag = this.callSid.slice(-8);
     const t0 = Date.now();
     const metric: TurnMetric = {
@@ -941,7 +1038,9 @@ export class CallRelay extends DurableObject<Env> {
     tl.sttAudioS = this.sttBytes / 8000;
     this.sttBytes = 0;
     turn.tl = tl;
+    tl.holdMs = end?.holdMs ?? null;
     if (this.timelines.length < 100) this.timelines.push(tl);
+    if (spec?.releasedAt !== undefined) this.adopt(spec, turn);
 
     // Chunks stream in from runTurn() as they become ready. Synthesis for a
     // chunk is kicked off the instant it arrives, so its TTFB overlaps with
@@ -990,7 +1089,7 @@ export class CallRelay extends DurableObject<Env> {
     const watchdog = setInterval(() => {
       if (signal.aborted) return;
       const now = Date.now();
-      if (unsent > 0 || this.pendingMarks.size > 0 || this.paused) { quietSince = now; return; }
+      if (unsent > 0 || this.pendingMarks.size > 0 || this.paused || turn.pending) { quietSince = now; return; }
       if (fillers >= MAX_FILLERS) return;
       if (now - quietSince < (realChunkSeen || fillers ? GAP_FILLER_MS : FILLER_GRACE_MS)) return;
       const pool = fillers === 0 && !realChunkSeen ? this.lines.fillers : this.lines.stillWorking;
@@ -1006,6 +1105,7 @@ export class CallRelay extends DurableObject<Env> {
         onChunk: (chunk) => { realChunkSeen = true; queue(chunk, false); },
         cache: this.cache,
         signal,
+        gate: spec?.gate,
         heardText: () => this.heardText(turn),
         onLap: (label, ms) => { if (metric.laps.length < 40) metric.laps.push([label, ms]); },
         onUsage: (model, usage) => { this.meter.addLlm(model, usage); tl.addLlm(usage); },
@@ -1014,7 +1114,9 @@ export class CallRelay extends DurableObject<Env> {
         background: (p) => this.ctx.waitUntil(p),
       });
       tl.outcome = metric.outcome = !result.committed ? 'dropped' : result.interrupted ? 'interrupted' : 'done';
-      if (!result.committed) {
+      if (spec?.discarded) {
+        // Void speculation: no trace in history, metrics or carry-over (discardSpec put the caller's words back).
+      } else if (!result.committed) {
         // Caller heard nothing of the reply — keep their words for the next turn.
         this.carryOver = joinUtterances(utterance, this.carryOver);
       } else if (!result.interrupted) {
@@ -1034,6 +1136,11 @@ export class CallRelay extends DurableObject<Env> {
       this.endTurn(turn);
       if (tl.bargeIn && tl.outcome === 'done') tl.outcome = 'interrupted';
       if (this.engine) tl.barge.engine = this.engine.takeStats();
+      if (spec?.discarded) {
+        for (const [arr, x] of [[this.timelines, tl], [this.metrics, metric]] as const) { const i = (arr as unknown[]).indexOf(x); if (i >= 0) arr.splice(i, 1); }
+        this.sttBytes += tl.sttAudioS * 8000;
+        return;
+      }
       try { console.log(JSON.stringify({ evt: 'turn.timeline', ...timelineLog(toRow(tl, this.turnContext(this.timelines.indexOf(tl) + 1))) })); } catch { /* telemetry only */ }
     }
   }

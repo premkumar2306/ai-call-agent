@@ -75,6 +75,8 @@ export function createStt(
       interruption: common.interruption,
       settleMs: common.settleMs,
       incompleteHoldMs: common.incompleteHoldMs,
+      onTentative: common.onTentative,
+      onTentativeCancel: common.onTentativeCancel,
       highVadSensitivity: /^(1|true)$/i.test(env.SARVAM_HIGH_VAD_SENSITIVITY ?? ''),
       debug: common.debug,
     }, onTranscript, onSpeechStart);
