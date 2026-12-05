@@ -31,12 +31,11 @@ const SARVAM = process.env.NOISE_LAB_SARVAM === '1';
 const TRIALS = Number(process.env.NOISE_LAB_TRIALS ?? 4);
 const OUT = join(dirname(fileURLToPath(import.meta.url)), 'report');
 
-interface PolicySpec { id: string; lang: Lang; stt: 'deepgram' | 'sarvam'; make: () => Policy; realOnly?: boolean; experiment?: boolean }
+interface PolicySpec { id: string; lang: Lang; stt: 'deepgram' | 'sarvam'; make: () => Policy; realOnly?: boolean }
 export const POLICIES: PolicySpec[] = [
   { id: 'today-us', lang: 'en', stt: 'deepgram', make: () => baselinePolicy({ stt: 'deepgram', level: 'normal', endpointing: 'normal', lang: 'en' }) },
   { id: 'today-in', lang: 'en-in', stt: 'deepgram', make: () => baselinePolicy({ stt: 'deepgram', level: 'low', endpointing: 'patient', lang: 'en' }) },
   { id: 'engine-in', lang: 'en-in', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en', level: 'low', patient: true }) },
-  ...(['a', 'b', 'c'] as const).map(d => ({ id: `engine-in-${d}`, lang: 'en-in' as const, stt: 'deepgram' as const, experiment: true, make: () => enginePolicy({ stt: 'deepgram', lang: 'en', level: 'low', patient: true, detector: d }) })),
   { id: 'engine-us', lang: 'en', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en' }) },
   { id: 'today-sarvam', lang: 'hi', stt: 'sarvam', make: () => baselinePolicy({ stt: 'sarvam', level: 'low', endpointing: 'patient', lang: 'hi-en' }) },
   // Flux isn't emulated: --real --flux only.
@@ -50,7 +49,7 @@ function selected(): PolicySpec[] {
   const want = process.env.NOISE_LAB_POLICIES?.split(',');
   if (want) return POLICIES.filter(p => want.includes(p.id));
   if (REAL) return POLICIES.filter(p => ['today-us', 'today-in', 'engine-in', 'engine-us'].includes(p.id) || (FLUX && p.id.endsWith('-flux')) || (SARVAM && p.id.endsWith('-sarvam')));
-  if (FULL) return POLICIES.filter(p => !p.realOnly && !p.experiment);
+  if (FULL) return POLICIES.filter(p => !p.realOnly);
   // Fast (CI): India today vs the engine (India and US settings).
   return POLICIES.filter(p => ['today-in', 'engine-in', 'engine-us'].includes(p.id));
 }

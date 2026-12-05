@@ -31,8 +31,6 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261113.1",
-    "@echogarden/fvad-wasm": "^0.2.0",
-    "@jitsi/rnnoise-wasm": "^0.2.1",
     "drizzle-kit": "^0.31.11",
     "typescript": "^7.0.2",
     "vitest": "^5.1.0",

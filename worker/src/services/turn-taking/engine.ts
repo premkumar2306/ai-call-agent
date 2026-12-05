@@ -10,7 +10,6 @@
 import { mulawToLinear } from '../../durable-objects/audio';
 import { STOP_WORDS, isBackchannelLow, isDiscourseOnly, isEchoOf, looksIncomplete, type EndInfo } from '../../durable-objects/stt-deepgram';
 import type { InterruptionLevel, VoiceLanguage } from '../voice-language';
-import { SpeechCheck, type FrameDetector } from './speech-check';
 
 export interface EngineHost {
   agentBusy(): boolean;          // thinking or audible
@@ -25,12 +24,7 @@ export interface EngineHost {
   commit(text: string, end?: EndInfo): void;   // the caller's turn is complete
 }
 
-export interface EngineOptions {
-  lang: VoiceLanguage; level?: InterruptionLevel; patient?: boolean; now: () => number;
-  /** Detector input only (never the STT): a spectral speech check keeps loud non-speech out of the noise
-   *  history and vetoes tonal onsets. Off unless set; the engine behaves exactly as before without it. */
-  speechCheck?: boolean | FrameDetector;
-}
+export interface EngineOptions { lang: VoiceLanguage; level?: InterruptionLevel; patient?: boolean; now: () => number }
 
 /** Per-turn numbers for the timeline (never words). */
 export interface EngineTurnStats { pauses: number; resumes: number; confirms: number; yieldMs?: number; snrDb?: number; noiseDb?: number }
@@ -53,8 +47,6 @@ const NOISY_EXTRA_MS = 300, PATIENT_EXTRA_MS = 200, MAX_EXTENSION_MS = 1500;
 const FINAL_WAIT_MS = 1300;    // an interim's final can come this late (Deepgram UtteranceEnd 1 s)
 const UNSURE_CONF = 0.6;       // a final below this needs caller voice on the line to count
 const HISTORY = 400, WARMUP = 25, FRAME = 160;
-const SPEECH_ONSET_SHARE = 0.3;   // speechCheck: at least this share of the last 200 ms must be speech-like
-const NONSPEECH_LEARN_MS = 2000;  // speechCheck: loud non-speech this long is the new noise floor after all
 
 const FILLER = new Set(['the', 'a', 'an', 'uh', 'um', 'umm', 'er', 'oh', 'ah', 'hmm', 'mm', 'and', 'so', 'it', 'to']);
 const tokens = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ').split(/\s+/).filter(w => w && !FILLER.has(w));
@@ -113,9 +105,6 @@ class History {
 
 export class TurnTakingEngine {
   private carry = new Uint8Array(0);
-  private check?: FrameDetector;
-  private speechFrames: number[] = [];   // last 200 ms, 1 = speech-like
-  private nonSpeechSince = -1e9;   // start of the current run of loud non-speech frames
   private pw: number[] = [];
   private quiet = new History();
   private playing = new History();
@@ -138,7 +127,7 @@ export class TurnTakingEngine {
   private openInterimAt = -1e9;   // an interim arrived during a hold: its final is coming
   private stats: EngineTurnStats = { pauses: 0, resumes: 0, confirms: 0 };
 
-  constructor(private host: EngineHost, private opts: EngineOptions) { if (opts.speechCheck) this.check = opts.speechCheck === true ? new SpeechCheck() : opts.speechCheck; }
+  constructor(private host: EngineHost, private opts: EngineOptions) {}
 
   private get level(): InterruptionLevel { return this.opts.level ?? 'normal'; }
   // While the agent talks the noise includes our echo; until the quiet line is known, that stands in.
@@ -150,12 +139,11 @@ export class TurnTakingEngine {
   audio(mulaw: Uint8Array): void {
     const buf = this.carry.length ? new Uint8Array([...this.carry, ...mulaw]) : mulaw;
     let o = 0;
-    for (; o + FRAME <= buf.length; o += FRAME) this.frame(frameDb(buf, o), this.check?.push(buf, o, FRAME));
+    for (; o + FRAME <= buf.length; o += FRAME) this.frame(frameDb(buf, o));
     this.carry = buf.slice(o);
   }
 
-  private frame(d: number, speechLike?: boolean) {
-    if (speechLike !== undefined) { this.speechFrames.push(speechLike ? 1 : 0); if (this.speechFrames.length > 10) this.speechFrames.shift(); }
+  private frame(d: number) {
     const now = this.opts.now();
     this.pw.push(10 ** (d / 10));
     if (this.pw.length > 10) this.pw.shift();
@@ -179,12 +167,7 @@ export class TurnTakingEngine {
     } else if (now - this.lastDirectedAt > VOICE_GONE_MS) this.voicedRun = 0;
     const callerTurn = this.paused || this.interrupted || this.pending || (!this.host.agentBusy() && now - this.lastVoicedAt < 600);
     // Until the noise is known every frame counts (voice-like noise would otherwise keep it unknown).
-    // speechCheck: loud non-speech (chimes, trolleys, beeps) stays out of the noise history, so its tail
-    // doesn't climb above the caller, unless it lasts so long that it is the line's new floor.
-    const loudNonSpeech = speechLike === false && h.ready && d > noise + VOICE_DB;
-    if (loudNonSpeech) { if (this.nonSpeechSince < 0) this.nonSpeechSince = now; } else this.nonSpeechSince = -1e9;
-    const keepOut = loudNonSpeech && now - this.nonSpeechSince < NONSPEECH_LEARN_MS;
-    if (!keepOut && (!callerTurn || (!this.quiet.ready && !this.playing.ready))) (this.host.agentPlaying() ? this.playing : this.quiet).push(avg);
+    if (!callerTurn || (!this.quiet.ready && !this.playing.ready)) (this.host.agentPlaying() ? this.playing : this.quiet).push(avg);
     else if (h.ready && avg > noise + VOICE_DB) this.callerSamples.push(clean);
     this.interruptionTick(now, avg, h);
     this.holdTick(now);
@@ -210,7 +193,6 @@ export class TurnTakingEngine {
     if (this.host.audioPlayedMs() < MIN_AUDIO_MS || now - this.resumedAt < REFRACTORY_MS) return;
     if (avg <= Math.max(h.med + ONSET.margin[this.level], h.tail + ONSET.tailMargin)) return;
     if (!Number.isNaN(this.callerLevel) && cleanDb(avg, h.med) < this.callerLevel - DIRECTED_GATE_DB) return;
-    if (this.check && this.speechFrames.reduce((a, b) => a + b, 0) < SPEECH_ONSET_SHARE * 10) return;   // a beep or a clatter, not a voice
     if (this.recentVoiced.reduce((a, b) => a + b, 0) < 5 || !this.host.pause()) return;
     this.paused = { at: now, onsetAt: this.voicedSince, lastWordsAt: -1e9 };
     this.stats.pauses++;

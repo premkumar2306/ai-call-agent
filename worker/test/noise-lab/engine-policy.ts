@@ -6,9 +6,8 @@ import { createSarvamSTT } from '../../src/durable-objects/stt-sarvam';
 import { TurnTakingEngine, wordBoundaryMs } from '../../src/services/turn-taking/engine';
 import type { InterruptionLevel, VoiceLanguage } from '../../src/services/voice-language';
 import type { Policy, PolicyIO } from './sim';
-import { rnnoiseVad, webrtcVad } from './detectors';
 
-export interface EngineConfig { stt: 'deepgram' | 'sarvam' | 'flux'; lang: VoiceLanguage; level?: InterruptionLevel; patient?: boolean; detector?: 'a' | 'b' | 'c' | 'bc' }
+export interface EngineConfig { stt: 'deepgram' | 'sarvam' | 'flux'; lang: VoiceLanguage; level?: InterruptionLevel; patient?: boolean }
 
 export function enginePolicy(cfg: EngineConfig): Policy {
   let io!: PolicyIO;
@@ -18,10 +17,9 @@ export function enginePolicy(cfg: EngineConfig): Policy {
   let carry = '';
   let lastCommitted = '';
   return {
-    name: `engine ${cfg.stt}${cfg.detector ? ' ' + cfg.detector : ''}`,
+    name: `engine ${cfg.stt}`,
     async open(x) {
       io = x;
-      const det = cfg.detector === 'a' ? true : cfg.detector === 'b' ? await webrtcVad() : cfg.detector === 'c' ? await rnnoiseVad() : undefined;
       engine = new TurnTakingEngine({
         agentBusy: () => io.agent.busy(),
         agentPlaying: () => io.agent.playing(),
@@ -37,7 +35,7 @@ export function enginePolicy(cfg: EngineConfig): Policy {
           io.agent.stop(cause);
         },
         commit: (text) => { const u = [carry, text].filter(Boolean).join(' '); carry = ''; lastCommitted = u; io.commit(u); },
-      }, { lang: cfg.lang, level: cfg.level, patient: cfg.patient, speechCheck: det, now: () => io.now() });
+      }, { lang: cfg.lang, level: cfg.level, patient: cfg.patient, now: () => io.now() });
       const real = globalThis.fetch;
       globalThis.fetch = io.fetch;
       try {
