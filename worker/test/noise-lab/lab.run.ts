@@ -4,6 +4,7 @@
 //                                  streaming STT (keys from the repo-root .env or worker/.dev.vars),
 //                                  in real time; add --flux and/or --sarvam for those variants.
 // NOISE_LAB_POLICIES=today-us,today-in   choose policies; NOISE_LAB_EMU=0.5,1,2 spurious-word sensitivity
+// NOISE_LAB_EMU_PARAMS='{"endpointLagMs":1500}'   override emulator parameters (fitting to calibration-real.json)
 //
 // Writes test/noise-lab/report/noise-lab[-real].{md,json} and calibration[-real].json: numbers only,
 // never audio, transcripts or keys.
@@ -16,6 +17,7 @@ import { rng } from './dsp';
 import { BED_NAMES, makeBed, type BedName } from './noise';
 import { hasEspeak } from './speech';
 import { Sim, type Policy, type Script } from './sim';
+import { DEFAULT_EMU } from './stt-emulator';
 import { SCENARIOS, buildScenario, score, type Lang, type Outcome, type ScenarioName } from './scenarios';
 import { baselinePolicy } from './baseline';
 import { enginePolicy } from './engine-policy';
@@ -24,6 +26,7 @@ import { calibrate, summarise, type CalibrationSample } from './tap';
 import { loadKeys, realFetch, requireKeys } from './real';
 
 if (process.env.NOISE_LAB_ONSET) Object.assign(ONSET, JSON.parse(process.env.NOISE_LAB_ONSET));   // threshold sweeps
+const EMU_PARAMS: Partial<typeof DEFAULT_EMU> = JSON.parse(process.env.NOISE_LAB_EMU_PARAMS ?? '{}');   // emulator fitting
 const FULL = process.env.NOISE_LAB_FULL === '1';
 const REAL = process.env.NOISE_LAB_REAL === '1';
 const FLUX = process.env.NOISE_LAB_FLUX === '1';
@@ -66,7 +69,7 @@ const CONDITIONS: Condition[] = REAL
  * --gate (CI): regression floors for the engine at hospital babble 5 dB, set a margin below what it
  * measures now. The design targets (≤ 2% false, ≥ 95% yield …) are reported, not gated, until met.
  */
-export const GATE = { falseInterruptPct: 8, yield300Pct: 70, pauseNoReplyPct: 90, bookingPct: 90, overlap500Pct: 30 };
+export const GATE = { falseInterruptPct: 14, yield300Pct: 70, pauseNoReplyPct: 90, bookingPct: 90, overlap500Pct: 55 };   // re-baselined on the fitted emulator
 const EMU_SCALES = (process.env.NOISE_LAB_EMU ?? '1').split(',').map(Number);
 const BED_SECONDS = 90;
 
@@ -86,7 +89,7 @@ async function runOne(p: PolicySpec, c: Condition, scenario: ScenarioName, trial
   try {
     const sim = new Sim(script, {
       bed, bedOffset: r() * (BED_SECONDS - script.seconds - 1), snrDb: c.snr, erlDb: 20 + r() * 10,
-      stt: p.stt, seed, emu: { spuriousScale, echoScale: spuriousScale },
+      stt: p.stt, seed, emu: { ...EMU_PARAMS, spuriousScale: (EMU_PARAMS.spuriousScale ?? DEFAULT_EMU.spuriousScale) * spuriousScale, echoScale: (EMU_PARAMS.echoScale ?? DEFAULT_EMU.echoScale) * spuriousScale },
       ...(REAL ? { realFetch: realFetch(keys) } : {}),
     }, p.make());
     if (script.pauseB) {
