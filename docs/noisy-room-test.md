@@ -9,7 +9,7 @@ Needs: Node 20+, `espeak-ng` (`brew install espeak-ng`), and `DEEPGRAM_API_KEY` 
 ```
 cd worker
 npm ci
-npm run noise:lab -- --real                    # Deepgram nova-3: US settings, India settings, prototype/engine
+npm run noise:lab -- --real                    # Deepgram nova-3: today vs the engine, US and India settings
 npm run noise:lab -- --real --flux             # also Deepgram Flux (flux-general-en), today's Flux path
 npm run noise:lab -- --real --sarvam           # also Sarvam Saaras (Hindi lines)
 npm run noise:lab -- --real --trials=2         # quicker, rougher

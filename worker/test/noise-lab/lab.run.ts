@@ -18,7 +18,6 @@ import { hasEspeak } from './speech';
 import { Sim, type Policy, type Script } from './sim';
 import { SCENARIOS, buildScenario, score, type Lang, type Outcome, type ScenarioName } from './scenarios';
 import { baselinePolicy } from './baseline';
-import { protoPolicy } from './proto';
 import { enginePolicy } from './engine-policy';
 import { ONSET } from '../../src/services/turn-taking/engine';
 import { calibrate, summarise, type CalibrationSample } from './tap';
@@ -36,7 +35,6 @@ interface PolicySpec { id: string; lang: Lang; stt: 'deepgram' | 'sarvam'; make:
 export const POLICIES: PolicySpec[] = [
   { id: 'today-us', lang: 'en', stt: 'deepgram', make: () => baselinePolicy({ stt: 'deepgram', level: 'normal', endpointing: 'normal', lang: 'en' }) },
   { id: 'today-in', lang: 'en-in', stt: 'deepgram', make: () => baselinePolicy({ stt: 'deepgram', level: 'low', endpointing: 'patient', lang: 'en' }) },
-  { id: 'proto', lang: 'en-in', stt: 'deepgram', make: () => protoPolicy({ lang: 'en', ...JSON.parse(process.env.NOISE_LAB_PROTO ?? '{}') }) },
   { id: 'engine-in', lang: 'en-in', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en', level: 'low', patient: true }) },
   { id: 'engine-us', lang: 'en', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en' }) },
   { id: 'today-sarvam', lang: 'hi', stt: 'sarvam', make: () => baselinePolicy({ stt: 'sarvam', level: 'low', endpointing: 'patient', lang: 'hi-en' }) },
@@ -46,7 +44,7 @@ export const POLICIES: PolicySpec[] = [
   { id: 'engine-flux', lang: 'en', stt: 'deepgram', realOnly: true, make: () => enginePolicy({ stt: 'flux', lang: 'en' }) },
 ];
 
-/** Which policies run: --real runs Deepgram nova-3 (US and India settings, prototype), plus Flux / Sarvam on request. */
+/** Which policies run: --real runs Deepgram nova-3 (US and India, today and engine), plus Flux / Sarvam on request. */
 function selected(): PolicySpec[] {
   const want = process.env.NOISE_LAB_POLICIES?.split(',');
   if (want) return POLICIES.filter(p => want.includes(p.id));

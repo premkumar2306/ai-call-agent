@@ -1,8 +1,5 @@
-// Small DSP kit for the noise lab: seeded noise, biquad filters, reverb, resampling,
-// level and SNR mixing, and the telephone channel (300–3400 Hz, 8 kHz μ-law).
+// Small DSP kit for the noise lab: seeded noise, biquad filters, reverb, resampling, levels and mixing.
 // Float32 signals in [-1, 1]; the lab's working rate is 16 kHz.
-
-import { decodeMulaw, encodeMulaw } from '../../src/durable-objects/audio';
 
 export const SR = 16000;
 
@@ -134,21 +131,5 @@ export function fit(x: Float32Array, n: number): Float32Array {
   const y = new Float32Array(n);
   if (!x.length) return y;
   for (let i = 0; i < n; i++) y[i] = x[i % x.length];
-  return y;
-}
-
-/** The telephone channel: band-limit 300–3400 Hz, 8 kHz, G.711 μ-law. Returns the μ-law bytes. */
-export function telephone(x: Float32Array): Uint8Array {
-  const band = biquad(biquad(biquad(biquad(x, 'highpass', 300), 'highpass', 300), 'lowpass', 3400), 'lowpass', 3400);
-  const n8 = resample(band, SR, 8000);
-  const pcm = new Int16Array(n8.length);
-  for (let i = 0; i < n8.length; i++) pcm[i] = Math.max(-32768, Math.min(32767, Math.round(n8[i] * 32767)));
-  return encodeMulaw(pcm);
-}
-
-export function mulawToFloat(b: Uint8Array): Float32Array {
-  const pcm = decodeMulaw(b);
-  const y = new Float32Array(pcm.length);
-  for (let i = 0; i < pcm.length; i++) y[i] = pcm[i] / 32768;
   return y;
 }
