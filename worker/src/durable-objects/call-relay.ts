@@ -882,6 +882,7 @@ export class CallRelay extends DurableObject<Env> {
     let resolve!: (ok: boolean) => void;
     const gate = new Promise<boolean>(r => { resolve = r; });
     const spec: Speculation = { text, carry: this.carryOver, resolve, gate };
+    console.log(`[spec] start at=${Date.now()} chainBusy=${this.turnInFlight}`);
     this.spec = spec;
     setTimeout(() => { if (this.spec === spec) this.discardSpec('timeout'); }, SPEC_MAX_MS);
     const gen = ++this.transcriptGen;
@@ -921,7 +922,7 @@ export class CallRelay extends DurableObject<Env> {
       tl.holdMs = spec.holdMs ?? null;
       tl.spec = 'adopted';
     }
-    console.log(`[spec] adopted (hold ${spec.holdMs ?? '?'}ms)`);
+    console.log(`[spec] adopted (hold ${spec.holdMs ?? '?'}ms) at=${Date.now()}`);
     spec.resolve(true);
   }
 
@@ -1040,6 +1041,7 @@ export class CallRelay extends DurableObject<Env> {
     turn.tl = tl;
     tl.holdMs = end?.holdMs ?? null;
     if (this.timelines.length < 100) this.timelines.push(tl);
+    if (spec) console.log(`[spec] turn running at=${Date.now()}`);
     if (spec?.releasedAt !== undefined) this.adopt(spec, turn);
 
     // Chunks stream in from runTurn() as they become ready. Synthesis for a

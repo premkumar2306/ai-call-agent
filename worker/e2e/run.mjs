@@ -28,7 +28,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
-import { rmSync, mkdirSync, openSync } from 'node:fs';
+import { rmSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
@@ -2039,8 +2039,15 @@ async function speculativeScenario(mocks) {
   };
   try {
     const offClean = await run(false, clean), onClean = await run(true, clean);
+    // Where the time went in the speculative run: relay-side stamps from the Worker log (diagnostic only).
+    try {
+      const log = readFileSync(join(STATE, 'wrangler.log'), 'utf8').split('\n').filter(l => /\[spec\]|first-token|first-chunk-emitted|loadHistory|orders\+products/.test(l));
+      console.log('  worker log (spec / model stamps):\n    ' + log.slice(-14).map(l => l.replace(/\x1b\[[0-9;]*m/g, '').trim().slice(0, 140)).join('\n    '));
+    } catch (e) { console.log('  (no worker log: ' + e.message + ')'); }
     const offCont = await run(false, cont), onCont = await run(true, cont);
     const sent = r => r.turns[0]?.t_first_sent;
+    const stamps = r => { const t = r.turns[0] ?? {}; return `hold ${t.hold_ms} final ${t.t_final} phrase ${t.t_first_phrase} tts ${t.t_first_tts} sent ${t.t_first_sent}`; };
+    console.log(`  timeline (ms after speech end): clean off [${stamps(offClean)}]; clean on [${stamps(onClean)}]`);
     console.log(`  SIMULATOR speech_end → first_sent (LLM 400 ms, TTS 150 ms, hold 500 ms): caller finishes cleanly: off ${sent(offClean)} ms, on ${sent(onClean)} ms; carries on: off ${sent(offCont)} ms, on ${sent(onCont)} ms`);
     check(n, 'off: today\'s behaviour — one model call, hold recorded (~500 ms), first audio after hold + model + voice', offClean.llmCalls === 1 && offClean.turns.length === 1 && offClean.turns[0].hold_ms >= 450 && sent(offClean) >= 950, `${offClean.llmCalls} call(s), hold ${offClean.turns[0]?.hold_ms}, sent ${sent(offClean)}`);
     check(n, 'on, caller finishes cleanly: still one model call, one turn, one reply', onClean.llmCalls === 1 && onClean.turns.length === 1 && onClean.history.filter(t => t.role === 'assistant').length === offClean.history.filter(t => t.role === 'assistant').length, `${onClean.llmCalls} call(s), ${onClean.turns.length} turn(s)`);
