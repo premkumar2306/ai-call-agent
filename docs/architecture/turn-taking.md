@@ -41,7 +41,7 @@ A plain class per call (no I/O, no timers). CallRelay feeds it 20 ms caller fram
 
 ## Results (lab-verified, field-pending)
 
-Hospital babble 5 dB, 24 trials per scenario, emulator at 1× (0.5–2× in brackets), today's India default against the engine with India settings:
+Pre-fit emulator (see "Calibration" for the fitted lab and the real run). Hospital babble 5 dB, 24 trials per scenario, emulator at 1× (0.5–2× in brackets), today's India default against the engine with India settings:
 
 | target | today | engine |
 |---|---|---|
@@ -59,8 +59,42 @@ At 10 and 20 dB the engine yields within 300 ms in 100% of runs. At 0 dB (report
 
 CI runs the fast subset with regression floors (`noise:lab -- --gate`, about 1 min).
 
+## Calibration (emulator fitted to real Deepgram, 2026-12)
+
+The owner ran `noise:lab -- --real --flux` (Deepgram nova-3 and Flux, 58.8 min of call audio, streamed in real time from a Mac). `DEFAULT_EMU` in `worker/test/noise-lab/stt-emulator.ts` is now fitted to nova-3 at hospital babble 5 and 20 dB. Numbers are p50 unless marked; ranges span the four policies.
+
+| measure | real nova-3 | emulator before | emulator after |
+|---|---|---|---|
+| stray words / quiet min, 5 dB | 0.2 | 12–16 | 0 (0–0.2 at 20 dB) |
+| caller word recall, 5 dB / 20 dB | 0.84–0.91 / 1.03–1.07 | 0.96–1.02 / 1.0–1.04 | 0.83–0.86 / 0.98–1.0 |
+| caller confidence p10 / p50, 5 dB | 0.85–0.92 / 0.99 | 0.62–0.65 / 0.70 | 0.96 / 0.98 |
+| first interim after onset p50 / p90 | 540–580 / 1030–1120 ms | 360 / 500–530 ms | 580–600 / 940–1080 ms |
+| endpoint after speech p50, 5 dB / 20 dB | 2670–2890 / 1990–2250 ms | 1060 / 310–760 ms | 2650–2680 / 2010–2270 ms |
+| endpoint p90, 5 dB / 20 dB | 3470–3730 / 2620–2930 ms | 1070–1690 / 313–1330 ms | 3090–3140 / 2700–2800 ms |
+| closed by speech_final, 5 dB / 20 dB | 15–21% / 75–81% | 0% / 100% | 18–27% / 80–85% |
+
+What changed (new parameters in brackets): nova-3 barely transcribes babble or echo (`spuriousScale`, `echoScale` 1 → 0.02); in noise it drops words rather than guessing (`deleteShare` 0.35 → 0.8) and stays confident (`confTop` 1, `confSlope` 0.0008, `wrongConf` 0.85); interims are later with a long tail (`latencyMs` 110 + exponential `latencyJitterMs` 300); the endpoint is decided on silence but delivered about 1.5 s later (`endpointLagMs` 1500, `utteranceEndJitterMs` 250); speech_final vs UtteranceEnd now depends on SNR (`vadBusyMidDb` 13.2, `vadBusySlopeDb` 5.4) instead of a hard 12 dB switch. Before the fit: `errMidDb` −1, `confTop` 0.97, `confSlope` 0.012, `confJitter` 0.05, `transientWord` 0.12, `latencyMs` 150 + 0–100 ms.
+
+Policy results at 5 dB (real: 4 trials per scenario, booking 2; lab: 12):
+
+| policy | false int. real / lab | yield ≤ 300 ms real / lab | overlap > 500 ms real / lab | question reply p50 real / lab |
+|---|---|---|---|---|
+| today-us | 14.3 / 9.1% | 0 / 0% | 100 / 100% | 2070 / 2920 ms |
+| today-in | 21.4 / 24.9% | 0 / 0% | 100 / 92% | 2070 / 2920 ms |
+| engine-in | 23 / 12.2% | 100 / 75% | 0 / 50% | 2430 / 3080 ms |
+| engine-us | 14.3 / 12.7% | 100 / 92% | 0 / 25% | 2510 / 3060 ms |
+
+Limits:
+- Booking was 0% for every policy in the real run, and the pause scenario never passed at 5 dB (yet no policy spoke into the pause). Both checks look for exact caller words, and nova-3 mishears the espeak voice (for example "cleaning" as "reading"). This is a scoring artefact, not turn-taking. The lab's booking and overlap rows (the booking turns cause most of the lab overlap) are therefore not checked against real data.
+- Question replies in the lab are about 0.6 s slower than real: the real is_final comes earlier than speech_final / UtteranceEnd, and `calibration-real.json` doesn't measure it separately.
+- Real sample sizes are small (one trial is 25% of a 5 dB cell); the endpoint lag was measured from a home network, and from the Cloudflare edge it may be shorter.
+- Flux isn't emulated. Its calibration rows show recall 0 because the tap doesn't count Flux transcripts; its endpoint p90 (21–28 s at 5 dB) means some turns never got an EndOfTurn within the scenario.
+
+CI gate (`--gate`, engine-in) re-baselined on the fitted emulator: false interruptions ≤ 14% (was 8), overlap > 500 ms ≤ 55% (was 30). The other floors are unchanged.
+
 ## Next
 
 1. A speech-likeness veto and noise suppression for the detector (WebRTC VAD / RNNoise WASM, or a dependency-free spectral check), adopted only if the lab shows a gain within the per-frame CPU budget.
 2. Degradation: on a very noisy line, ask once to move somewhere quieter, slow down, read back the date, time and name, and offer WhatsApp confirmation.
-3. Fit the emulator to `--real` results and the noisy-room calls (`docs/noisy-room-test.md`); switch jas_dental on; delete the legacy path once every business has moved.
+3. Field check: the noisy-room calls on jas_dental before and after the switch (`docs/noisy-room-test.md`), then read `call_turn_metrics`; delete the legacy path once every business has moved.
+4. Score booking and pause on meaning rather than exact words, and record is_final timing in the calibration, so the real run can check them.

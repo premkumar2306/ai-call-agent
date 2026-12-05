@@ -18,6 +18,9 @@ export interface EmuParams {
   /** Word error: P(error) = 1 / (1 + exp((snr - errMidDb) / errSlopeDb)). */
   errMidDb: number;
   errSlopeDb: number;
+  /** Share of word errors that are deletions (the rest are wrong words, at wrongConf × confidence). */
+  deleteShare: number;
+  wrongConf: number;
   /** Caller word confidence: confTop - confSlope * max(0, 25 - snr), ± confJitter. */
   confTop: number;
   confSlope: number;
@@ -31,17 +34,28 @@ export interface EmuParams {
   /** Non-speech transients: P(SpeechStarted) and P(one hallucinated word). */
   transientVad: number;
   transientWord: number;
-  /** Word visible this long after it ends (+0–100 ms jitter). */
+  /** Word visible this long after it ends, plus an exponential delay with mean latencyJitterMs. */
   latencyMs: number;
+  latencyJitterMs: number;
+  /** Deepgram: the endpoint final (and UtteranceEnd) arrives this much later than silence alone predicts. */
+  endpointLagMs: number;
+  /** Deepgram: UtteranceEnd comes a further exponential delay (mean this) after its 1 s word gap. */
+  utteranceEndJitterMs: number;
+  /** Deepgram on a speech-like bed: P(no speech_final, UtteranceEnd closes) = sigmoid((vadBusyMidDb - SNR) / vadBusySlopeDb). */
+  vadBusyMidDb: number;
+  vadBusySlopeDb: number;
 }
 
+/** Fitted to the real Deepgram nova-3 run (calibration-real.json, hospital babble 5 and 20 dB): see
+ *  docs/architecture/turn-taking.md, "Calibration". The pre-fit values are noted there. */
 export const DEFAULT_EMU: EmuParams = {
-  errMidDb: -1, errSlopeDb: 2.5,
-  confTop: 0.97, confSlope: 0.012, confJitter: 0.05,
-  tmrMidDb: 3, spuriousScale: 1,
-  echoMidDb: 8, echoScale: 1,
-  transientVad: 0.5, transientWord: 0.12,
-  latencyMs: 150,
+  errMidDb: -0.5, errSlopeDb: 2.5, deleteShare: 0.8, wrongConf: 0.85,
+  confTop: 1, confSlope: 0.0008, confJitter: 0.01,
+  tmrMidDb: 3, spuriousScale: 0.02,
+  echoMidDb: 8, echoScale: 0.02,
+  transientVad: 0.5, transientWord: 0.02,
+  latencyMs: 110, latencyJitterMs: 300,
+  endpointLagMs: 1500, utteranceEndJitterMs: 250, vadBusyMidDb: 13.2, vadBusySlopeDb: 5.4,
 };
 
 const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
@@ -101,7 +115,7 @@ export abstract class Emulator {
     }
   }
 
-  protected lat(): number { return (this.p.latencyMs + this.r() * 100) / 1000; }
+  protected lat(): number { return (this.p.latencyMs - this.p.latencyJitterMs * Math.log(1 - this.r() * 0.999)) / 1000; }
 
   socket(url: string): FakeWs { this.onOpen(url); return this.ws; }
   protected onOpen(_url: string) {}
@@ -143,9 +157,9 @@ export abstract class Emulator {
       const pErr = 1 / (1 + Math.exp((snr - this.p.errMidDb) / this.p.errSlopeDb));
       const conf = clamp(this.p.confTop - this.p.confSlope * Math.max(0, 25 - snr) + (this.r() - 0.5) * 2 * this.p.confJitter, 0.05, 0.99);
       const u = this.r();
-      if (u < pErr * 0.35) return false;                         // deleted
+      if (u < pErr * this.p.deleteShare) return false;                         // deleted
       const wrong = u < pErr;
-      this.tokens.push({ w: wrong ? WRONG[Math.floor(this.r() * WRONG.length)]! : w.w, start: w.start, end: w.end, conf: wrong ? conf * 0.7 : conf, src: 'caller', visibleAt: t + this.lat() });
+      this.tokens.push({ w: wrong ? WRONG[Math.floor(this.r() * WRONG.length)]! : w.w, start: w.start, end: w.end, conf: wrong ? conf * this.p.wrongConf : conf, src: 'caller', visibleAt: t + this.lat() });
       return false;
     });
     this.echoWords = this.echoWords.filter(w => {
@@ -167,7 +181,7 @@ export abstract class Emulator {
 
 export class DeepgramEmulator extends Emulator {
   private endpointing = 0.25;
-  private open?: { start: number; toks: Token[]; lastText: string; isFinalSent: boolean; lastEnd: number };
+  private open?: { start: number; toks: Token[]; lastText: string; isFinalSent: boolean; lastEnd: number; finalDueAt?: number };
   private shown = new Set<Token>();
   private utteranceEndAt = -1;
   private vadSent = new Set<number>();
@@ -184,8 +198,9 @@ export class DeepgramEmulator extends Emulator {
     if (m.type === 'Finalize' && this.open?.toks.length) this.finalMsg(false, true);
   }
 
-  /** Deepgram's VAD treats loud background speech as speech: its silence-based endpoint doesn't come. */
-  private get vadBusy(): boolean { return this.sim.cfg.bed.speechy && this.sim.cfg.snrDb <= 12; }
+  /** Deepgram's VAD treats loud background speech as speech: its silence-based endpoint doesn't come. Drawn per utterance. */
+  private vadBusy = false;
+  private drawVadBusy() { this.vadBusy = this.sim.cfg.bed.speechy && this.r() < sigmoid((this.p.vadBusyMidDb - this.sim.cfg.snrDb) / this.p.vadBusySlopeDb); }
 
   private text(toks: Token[]) { return toks.map(k => k.w).join(' '); }
   private conf(toks: Token[]) { return toks.reduce((s, k) => s + k.conf, 0) / Math.max(1, toks.length); }
@@ -209,10 +224,12 @@ export class DeepgramEmulator extends Emulator {
     }
     const visible = this.tokens.filter(k => k.visibleAt <= t && !this.shown.has(k)).sort((a, b) => a.start - b.start);
     for (const k of visible) {
+      if (this.open?.finalDueAt !== undefined && !this.open.isFinalSent) break;   // endpointed, final still in flight
       this.shown.add(k);
       if (!this.open || this.open.isFinalSent) {
         this.open = { start: k.start, toks: [], lastText: '', isFinalSent: false, lastEnd: k.end };
         this.utteranceEndAt = -1;
+        this.drawVadBusy();
       }
       this.open.toks.push(k);
       this.open.lastEnd = Math.max(this.open.lastEnd, k.end);
@@ -229,9 +246,12 @@ export class DeepgramEmulator extends Emulator {
     // Endpointing: nothing new for `endpointing` after the last word (and none still to be revealed).
     // Deepgram's own VAD still hears the caller mid-word: no endpoint while a caller word is under way.
     const pending = this.tokens.some(k => !this.shown.has(k) && k.start < t) || this.callerTalking(t);
-    if (!o.isFinalSent && !pending && t >= o.lastEnd + this.endpointing + 0.05) {
+    // The endpoint is decided on silence, then delivered endpointLagMs later.
+    const lag = this.p.endpointLagMs / 1000;
+    if (!o.isFinalSent && o.finalDueAt === undefined && !pending && t >= o.lastEnd + this.endpointing + 0.05) o.finalDueAt = t + lag;
+    if (!o.isFinalSent && o.finalDueAt !== undefined && t >= o.finalDueAt) {
       this.finalMsg(!this.vadBusy);
-      if (this.vadBusy) this.utteranceEndAt = o.lastEnd + 1.0 + 0.05;
+      if (this.vadBusy) this.utteranceEndAt = o.lastEnd + 1.0 + 0.05 + lag - this.p.utteranceEndJitterMs / 1000 * Math.log(1 - this.r() * 0.999);
       else this.open = undefined;
     }
     if (this.utteranceEndAt > 0 && t >= this.utteranceEndAt) {
