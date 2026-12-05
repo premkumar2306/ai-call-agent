@@ -19,6 +19,7 @@ interface Voice {
   interruptionSensitivity?: 'low' | 'normal' | 'high';
   endpointing?: 'patient' | 'normal';
   noiseCancellation?: boolean;
+  turnTaking?: 'legacy' | 'engine';
 }
 
 const LANGUAGES = [
@@ -71,11 +72,13 @@ export default function VoiceSettings({ base, auth, sectors }: Props) {
           interruption_sensitivity: voice.interruptionSensitivity,
           endpointing: voice.endpointing,
           noise_cancellation: voice.noiseCancellation,
+          turn_taking: voice.turnTaking ?? 'legacy',
         }),
       });
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.error ?? 'Save failed');
-      setVoice(v => ({ ...json.data, sarvamConfigured: v?.sarvamConfigured }));
+      // The response carries the voice only: keep the call-feel choices just saved.
+      setVoice(v => ({ ...v, ...json.data, sarvamConfigured: v?.sarvamConfigured }));
       setMsg({ text: json.pending ? 'Saved.' : 'Saved. Takes effect on the next call.', ok: true });
     } catch (e: any) {
       setMsg({ text: e.message, ok: false });
@@ -161,6 +164,14 @@ export default function VoiceSettings({ base, auth, sectors }: Props) {
             <option value="off">Off</option>
           </select>
           {voice && <span className="help">Works on Plivo phone lines.</span>}
+        </div>
+        <div className="field">
+          <label htmlFor="vs-turns">Turn-taking</label>
+          <select id="vs-turns" className="input" value={voice?.turnTaking ?? 'legacy'} disabled={!voice} onChange={e => set({ turnTaking: e.target.value as Voice['turnTaking'] })}>
+            <option value="legacy">Standard</option>
+            <option value="engine">New engine (beta: pauses when the caller cuts in, built for noisy rooms)</option>
+          </select>
+          {voice && <span className="help">Switch on only when the Avery team asks you to.</span>}
         </div>
       </div>
       {voice && !voice.sarvamConfigured && (voice.sttProvider === 'sarvam' || voice.ttsProvider === 'sarvam') && (

@@ -20,7 +20,8 @@
     "preflight": "node scripts/preflight.mjs",
     "plivo:verify": "node scripts/plivo-verify.mjs",
     "voice:report": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/voice-quality-report.mjs",
-    "onboard:clinic": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/onboard-clinic.mjs"
+    "onboard:clinic": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/onboard-clinic.mjs",
+    "noise:lab": "node test/noise-lab/cli.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",
