@@ -59,6 +59,17 @@ At 10 and 20 dB the engine yields within 300 ms in 100% of runs. At 0 dB (report
 
 CI runs the fast subset with regression floors (`noise:lab -- --gate`, about 1 min).
 
+### Detector candidates (prototyped; lab numbers pending)
+
+Three optional detector inputs now exist behind `EngineOptions.speechCheck` (off by default; the engine is unchanged without it; never touches the STT stream). A speech-like decision per 20 ms frame keeps loud non-speech out of the noise history (until it lasts 2 s) and vetoes an onset unless 30% of the last 200 ms was speech-like.
+- A: `speech-check.ts`, dependency-free (256-point FFT, spectral flatness plus single-peak share). Unit-tested on a synthetic beep, white noise and a voiced source.
+- B: WebRTC VAD (`@echogarden/fvad-wasm`), lab-side only. Loads in Node and vitest.
+- C: RNNoise VAD (`@jitsi/rnnoise-wasm`), lab-side only. Loads only through the sync build (`createRNNWasmModuleSync`); the async build fails in Node with `TypeError: Failed to parse URL from rnnoise.wasm` (it fetches a relative URL).
+
+CPU per 20 ms frame (3000 frames, Node): A mean 0.012 ms, p99 0.038 ms; B mean 0.003 ms, p99 0.005 ms; C mean 0.81 ms, p99 0.91 ms (above the 0.5 ms budget before any gain is shown).
+
+Lab comparison (`NOISE_LAB_POLICIES=engine-in,engine-in-a,engine-in-b,engine-in-c`) has not been run: the lab needs `espeak-ng`, which is not installed in the build session. Nothing is adopted and `GATE` is unchanged.
+
 ## Next
 
 1. A speech-likeness veto and noise suppression for the detector (WebRTC VAD / RNNoise WASM, or a dependency-free spectral check), adopted only if the lab shows a gain within the per-frame CPU budget.
