@@ -54,7 +54,7 @@ jobs:
               assert all(target['humanReviewStatus'] == 'pending' for target in organizations)
               assert all(target['locationIds'] for target in organizations)
           PY
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: india-dental-leads
           path: |
