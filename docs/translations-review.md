@@ -95,6 +95,7 @@ Legal meaning must be exact: the patient is told they are talking to an AI and t
 
 | Key | English meaning | Text | Reviewer notes |
 |---|---|---|---|
+| avery_call_followup (call_followup) | Thank you for calling {{1}}. You can reply here on WhatsApp to book, reschedule or ask us anything. Reply STOP to opt out. | ನಮಸ್ಕಾರ, {{1}} ಗೆ ಕರೆ ಮಾಡಿದ್ದಕ್ಕೆ ಧನ್ಯವಾದಗಳು. ಬುಕ್ ಮಾಡಲು, ಸಮಯ ಬದಲಾಯಿಸಲು ಅಥವಾ ಏನಾದರೂ ಕೇಳಲು ಇಲ್ಲೇ WhatsApp ನಲ್ಲಿ ಉತ್ತರಿಸಿ. ಸಂದೇಶಗಳನ್ನು ನಿಲ್ಲಿಸಲು STOP ಎಂದು ಕಳುಹಿಸಿ. | |
 | avery_booking_confirmation (confirmation) | Hello from {{1}}. Your {{2}} is confirmed for {{3}}. Reply here if you need to change it. Reply STOP to opt out. | ನಮಸ್ಕಾರ, {{1}} ಇಂದ. ನಿಮ್ಮ {{2}} {{3}} ಕ್ಕೆ ಖಚಿತವಾಗಿದೆ. ಬದಲಾಯಿಸಬೇಕಾದರೆ ಇಲ್ಲೇ ಉತ್ತರಿಸಿ. ಸಂದೇಶಗಳನ್ನು ನಿಲ್ಲಿಸಲು STOP ಎಂದು ಕಳುಹಿಸಿ. | |
 | avery_appointment_reminder (reminder) | Reminder from {{1}}: your {{2}} is {{3}}. Reply here to reschedule or cancel. Reply STOP to opt out. | ನೆನಪಿಸುತ್ತಿದ್ದೇವೆ, {{1}} ಇಂದ: ನಿಮ್ಮ {{2}} {{3}} ಕ್ಕೆ ಇದೆ. ಸಮಯ ಬದಲಾಯಿಸಲು ಅಥವಾ ರದ್ದುಮಾಡಲು ಇಲ್ಲೇ ಉತ್ತರಿಸಿ. ಸಂದೇಶಗಳನ್ನು ನಿಲ್ಲಿಸಲು STOP ಎಂದು ಕಳುಹಿಸಿ. | |
 | avery_booking_cancellation (cancellation) | Hello from {{1}}. Your {{2}} on {{3}} has been cancelled. Reply here if you would like a new time. Reply STOP to opt out. | ನಮಸ್ಕಾರ, {{1}} ಇಂದ. ನಿಮ್ಮ {{2}} ({{3}}) ರದ್ದಾಗಿದೆ. ಹೊಸ ಸಮಯ ಬೇಕಾದರೆ ಇಲ್ಲೇ ಉತ್ತರಿಸಿ. ಸಂದೇಶಗಳನ್ನು ನಿಲ್ಲಿಸಲು STOP ಎಂದು ಕಳುಹಿಸಿ. | |
@@ -107,6 +108,7 @@ Legal meaning must be exact: the patient is told they are talking to an AI and t
 
 | Key | English meaning | Text | Reviewer notes |
 |---|---|---|---|
+| avery_call_followup (call_followup) | Thank you for calling {{1}}. You can reply here on WhatsApp to book, reschedule or ask us anything. Reply STOP to opt out. | నమస్కారం, {{1}} కి కాల్ చేసినందుకు ధన్యవాదాలు. బుక్ చేయడానికి, సమయం మార్చడానికి లేదా ఏదైనా అడగడానికి ఇక్కడే WhatsApp లో రిప్లై చేయండి. మెసేజ్‌లు ఆపడానికి STOP అని పంపండి. | |
 | avery_booking_confirmation (confirmation) | Hello from {{1}}. Your {{2}} is confirmed for {{3}}. Reply here if you need to change it. Reply STOP to opt out. | నమస్కారం, {{1}} నుండి. మీ {{2}} {{3}} కి ఖరారైంది. మార్చాలంటే ఇక్కడే రిప్లై చేయండి. మెసేజ్‌లు ఆపడానికి STOP అని పంపండి. | |
 | avery_appointment_reminder (reminder) | Reminder from {{1}}: your {{2}} is {{3}}. Reply here to reschedule or cancel. Reply STOP to opt out. | గుర్తుచేస్తున్నాం, {{1}} నుండి: మీ {{2}} {{3}} కి ఉంది. సమయం మార్చడానికి లేదా రద్దు చేయడానికి ఇక్కడే రిప్లై చేయండి. మెసేజ్‌లు ఆపడానికి STOP అని పంపండి. | |
 | avery_booking_cancellation (cancellation) | Hello from {{1}}. Your {{2}} on {{3}} has been cancelled. Reply here if you would like a new time. Reply STOP to opt out. | నమస్కారం, {{1}} నుండి. మీ {{2}} ({{3}}) రద్దు చేయబడింది. కొత్త సమయం కావాలంటే ఇక్కడే రిప్లై చేయండి. మెసేజ్‌లు ఆపడానికి STOP అని పంపండి. | |
@@ -119,6 +121,7 @@ Legal meaning must be exact: the patient is told they are talking to an AI and t
 
 | Key | English meaning | Text | Reviewer notes |
 |---|---|---|---|
+| avery_call_followup (call_followup) | Thank you for calling {{1}}. You can reply here on WhatsApp to book, reschedule or ask us anything. Reply STOP to opt out. | வணக்கம், {{1}} க்கு அழைத்ததற்கு நன்றி. புக் செய்ய, நேரத்தை மாற்ற அல்லது எதையும் கேட்க இங்கேயே WhatsApp இல் பதில் அனுப்புங்கள். செய்திகளை நிறுத்த STOP என்று அனுப்புங்கள். | |
 | avery_booking_confirmation (confirmation) | Hello from {{1}}. Your {{2}} is confirmed for {{3}}. Reply here if you need to change it. Reply STOP to opt out. | வணக்கம், {{1}} இலிருந்து. உங்கள் {{2}} {{3}} க்கு உறுதி செய்யப்பட்டது. மாற்ற வேண்டுமென்றால் இங்கேயே பதில் அனுப்புங்கள். செய்திகளை நிறுத்த STOP என்று அனுப்புங்கள். | |
 | avery_appointment_reminder (reminder) | Reminder from {{1}}: your {{2}} is {{3}}. Reply here to reschedule or cancel. Reply STOP to opt out. | நினைவூட்டல், {{1}} இலிருந்து: உங்கள் {{2}} {{3}} க்கு உள்ளது. நேரத்தை மாற்ற அல்லது ரத்து செய்ய இங்கேயே பதில் அனுப்புங்கள். செய்திகளை நிறுத்த STOP என்று அனுப்புங்கள். | |
 | avery_booking_cancellation (cancellation) | Hello from {{1}}. Your {{2}} on {{3}} has been cancelled. Reply here if you would like a new time. Reply STOP to opt out. | வணக்கம், {{1}} இலிருந்து. உங்கள் {{2}} ({{3}}) ரத்து செய்யப்பட்டது. புதிய நேரம் வேண்டுமென்றால் இங்கேயே பதில் அனுப்புங்கள். செய்திகளை நிறுத்த STOP என்று அனுப்புங்கள். | |

@@ -8,7 +8,7 @@ import { getOrders } from '../services/order.service';
 import { getBookedDatetimes } from '../services/tool-router.service';
 import { getCalendarBusy } from '../services/calendar';
 import { saveTranscript } from '../services/transcript.service';
-import { missedCallFollowUp } from '../services/whatsapp-outbound';
+import { missedCallFollowUp, everyCallWhatsapp } from '../services/whatsapp-outbound';
 import { callStartNotice, recordConsent } from '../services/disclosure';
 import { assistantNameOf, getVertical } from '../services/verticals';
 import { dtmfAction, digitsUtterance } from '../services/dtmf';
@@ -1212,7 +1212,7 @@ export class CallRelay extends DurableObject<Env> {
     this.followUpDone = true;
     const h = this.cache.history;
     try {
-      await missedCallFollowUp(this.env, {
+      const fu = await missedCallFollowUp(this.env, {
         businessType: this.session.businessType,
         callSid: this.callSid,
         callerPhone: this.session.callerPhone,
@@ -1223,6 +1223,14 @@ export class CallRelay extends DurableObject<Env> {
         durationSec: (Date.now() - this.streamStartedAt) / 1000,
         messageTaken: !!this.cache.messageId,
         transferred: !!this.cache.transferTo,
+      });
+      await everyCallWhatsapp(this.env, {
+        businessType: this.session.businessType,
+        callSid: this.callSid,
+        callerPhone: this.session.callerPhone,
+        phoneHash: this.session.sub,
+        startedAtSec: Math.floor(this.streamStartedAt / 1000),
+        alreadySent: fu === 'whatsapp' || fu === 'whatsapp_text' || fu === 'sms' || fu === 'skipped:recent',
       });
     } catch (e: any) {
       console.error('[follow-up]', e?.message || e);
