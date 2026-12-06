@@ -1700,7 +1700,7 @@ async function whatsappProdScenario(mocks) {
 
   // Templates: create Avery's defaults on Meta, then approval arrives by webhook / sync.
   const t0 = await api('GET', '/admin/whatsapp/templates');
-  check(n, 'templates page: WABA configured, no event has an approved template yet', t0.wabaConfigured && t0.events.every(e => !e.ready) && t0.defaults.length === 7, JSON.stringify(t0.events.map(e => e.event)));
+  check(n, 'templates page: WABA configured, no event has an approved template yet', t0.wabaConfigured && t0.events.every(e => !e.ready) && t0.defaults.length === 8, JSON.stringify(t0.events.map(e => e.event)));
   const created = await api('POST', '/admin/whatsapp/templates', { event: 'reminder' });
   await api('POST', '/admin/whatsapp/templates', { event: 'missed_call' });
   const again = await api('POST', '/admin/whatsapp/templates', { event: 'reminder' });
