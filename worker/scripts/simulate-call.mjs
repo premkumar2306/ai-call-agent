@@ -47,7 +47,7 @@ if (!['twilio', 'exotel'].includes(PROVIDER)) { console.error('PROVIDER must be 
 const EXOTEL = PROVIDER === 'exotel';
 const RELAY_URL = process.env.RELAY_URL
   ?? `ws://localhost:8787/${PROVIDER}/stream?businessType=${encodeURIComponent(BUSINESS_TYPE)}`;
-const CALL_SID = 'CA' + 'test'.padEnd(32, '0');
+const CALL_SID = process.env.CALL_SID ?? 'CA' + 'test'.padEnd(32, '0');
 const STREAM_SID = 'MZ' + 'test'.padEnd(32, '0');
 const FRAME_MS = 20;           // both carriers send 20 ms frames
 // 8000 Hz × 20 ms: 1 byte/sample µ-law (Twilio), 2 bytes/sample PCM (Exotel)
@@ -84,6 +84,8 @@ const rxPath = join(__dir, `received-${Date.now()}.${EXOTEL ? 's16' : 'ul'}`);
 let badFrames = 0;
 const rxChunks = [];
 let firstMediaAt = null;
+let playEnd = 0;                 // when the queued agent audio finishes playing (ms epoch)
+const pendingMarks = new Map();  // timer → echo, for marks not yet reached
 const startedAt = Date.now();
 
 ws.on('open', () => {
@@ -138,15 +140,25 @@ ws.on('message', (raw) => {
     }
     process.stdout.write('.');
     const bytes = Buffer.from(msg.media.payload, 'base64');
+    // Played in real time, after whatever is already queued.
+    playEnd = Math.max(Date.now(), playEnd) + bytes.length / (EXOTEL ? 16 : 8);
     if (EXOTEL && (bytes.length % 320 !== 0 || msg.stream_sid !== STREAM_SID)) badFrames++;
     rxChunks.push(bytes);
   } else if (msg.event === 'mark') {
     console.log(`\n[test] mark: ${msg.mark?.name} (t=${Date.now() - startedAt}ms)`);
-    // A real carrier echoes the mark once playback reaches it.
-    if (EXOTEL) ws.send(JSON.stringify({ event: 'mark', stream_sid: STREAM_SID, mark: { name: msg.mark?.name } }));
-    else ws.send(JSON.stringify({ event: 'mark', streamSid: STREAM_SID, mark: { name: msg.mark?.name } }));
+    // A real carrier echoes the mark once playback reaches it (at once if the audio is cleared).
+    const echo = () => {
+      pendingMarks.delete(timer);
+      if (ws.readyState !== WebSocket.OPEN) return;
+      if (EXOTEL) ws.send(JSON.stringify({ event: 'mark', stream_sid: STREAM_SID, mark: { name: msg.mark?.name } }));
+      else ws.send(JSON.stringify({ event: 'mark', streamSid: STREAM_SID, mark: { name: msg.mark?.name } }));
+    };
+    const timer = setTimeout(echo, Math.max(0, playEnd - Date.now()));
+    pendingMarks.set(timer, echo);
   } else if (msg.event === 'clear') {
-    console.log('[test] ← clear (barge-in triggered)');
+    console.log(`[test] ← clear (barge-in triggered, t=${Date.now() - startedAt}ms)`);
+    playEnd = Date.now();
+    for (const [timer, echo] of pendingMarks) { clearTimeout(timer); echo(); }
   } else {
     console.log('[test] ←', msg.event ?? JSON.stringify(msg).slice(0, 80));
   }

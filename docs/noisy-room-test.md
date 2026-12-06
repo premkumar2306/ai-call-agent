@@ -30,6 +30,18 @@ Output (in `worker/test/noise-lab/report/`, gitignored):
 - `noise-lab-real.md`: the target table (false interruptions, yield within 300 ms, no reply in the pause, booking, overlap, reply latency) per policy, plus per-scenario detail.
 - `calibration-real.json`: what the real STT did, as numbers only. Per STT and condition: spurious words per minute without caller speech and their confidence; caller word recall and confidence; first interim after onset; endpoint delay and how often `speech_final` (not UtteranceEnd) closed the utterance. Compare it with the offline `calibration.json`. **Please send me `calibration-real.json` and `noise-lab-real.md`**: the emulator gets refitted from them (`stt-emulator.ts`, `DEFAULT_EMU`), and the offline CI numbers then stand for the real thing.
 
+## 1b. Synthetic noisy calls through the full call path (local)
+
+Between the lab and real calls: synthetic caller audio (the lab's voice plus hospital babble at 5 dB, and one quiet call) is played into a **local** Worker over the Twilio stream protocol. It goes through Deepgram, Claude and Cartesia with the real turn-taking code, first on legacy, then on the engine. The business is the fictional `demo_clinic_india` set to jas_dental's voice settings. The Worker gets only the Anthropic, Deepgram and Cartesia keys, so nothing can call, text or email anyone.
+
+```
+cd worker
+brew install espeak-ng ffmpeg     # once
+npm run noisy-call-test           # about 6 min
+```
+
+It prints one table row per mode and call: turns, cut-offs, withdrawn replies, engine pauses / resumes / confirms, yield ms, SNR and first-audio gap (numbers only). Logs and `summary.md` go to `worker/test/noise-lab/report/calls/`. The audio plays on a fixed timeline and can't hear the agent, so its timing is approximate. The calls are backchannels about 5 s after the question, a 1.2 s pause mid-sentence, and an interruption about 5 s after the question.
+
 ## 2. Real calls in a noisy room
 
 Setup: a phone on speaker or handset, about 1 m from a TV or a laptop playing a crowd/babble video (a hospital waiting room, a café) at a level where you need to raise your voice a little. Call the business line, for jas_dental the Twilio number.
