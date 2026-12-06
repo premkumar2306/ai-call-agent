@@ -72,7 +72,7 @@ jobs:
             --engine sarvam
 
       - name: Upload campaign asset
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: dental-organization-campaign-asset
           path: campaigns/india-dental-leads/assets/demos/${{ inputs.city }}/

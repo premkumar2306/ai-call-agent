@@ -95,7 +95,7 @@ jobs:
           fi
       - name: Upload campaign report
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: dental-email-campaign-report
           path: .campaign-report/
