@@ -52,6 +52,10 @@ export interface SarvamSttOptions {
   settleMs?: number;
   /** How long a transcript ending on a dangling word waits for the rest. Default 900; 0 disables. */
   incompleteHoldMs?: number;
+  /** Speculative start: a finished transcript has started its hold and will be released as-is unless the caller continues. */
+  onTentative?: (text: string, end?: EndInfo) => void;
+  /** The caller continued (or the hold was merged into new speech): the tentative text is void. */
+  onTentativeCancel?: () => void;
   /** Ask Sarvam for its high-sensitivity VAD (quiet callers, noisy lines). */
   highVadSensitivity?: boolean;
   debug?: boolean;
@@ -104,13 +108,17 @@ export async function createSarvamSTT(
   // A fragment ending on a dangling word, waiting for the rest of its sentence.
   let held = '';
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  let tentative = false;
+  let holdStartedAt = 0;
+  const cancelTentative = () => { if (tentative) { tentative = false; opts.onTentativeCancel?.(); } };
   const releaseHeld = () => {
     holdTimer = undefined;
+    tentative = false;
     const text = held;
     held = '';
     if (text) {
       console.log(`[sarvam stt] releasing held text: "${text}"`);
-      onTranscript(text, endInfo);
+      onTranscript(text, endInfo && { ...endInfo, holdMs: Math.round(performance.now() - holdStartedAt) });
     }
   };
 
@@ -129,6 +137,7 @@ export async function createSarvamSTT(
     onActivity?.();
     if (holdTimer) clearTimeout(holdTimer);
     holdTimer = undefined;
+    cancelTentative();
     const combined = [held, text].filter(Boolean).join(' ');
     // No interims: this is the first moment there are words to barge in on.
     const verdict = bargeInDecision(text, bargeInMinWords, lang, isEcho, { interim: opts.interimBargeIn, level: opts.interruption?.(), voicedMs: speechMs });   // transcript-time: the final-transcript backstop already interrupts
@@ -139,10 +148,12 @@ export async function createSarvamSTT(
       held = combined;
       holdTimer = setTimeout(releaseHeld, incomplete ? incompleteHoldMs : settleMs);
       if (debug) console.log(`[sarvam stt] holding incomplete "${combined}"`);
+      holdStartedAt = performance.now();
+      if (opts.onTentative) { tentative = true; opts.onTentative(combined, endInfo); }
       return;
     }
     held = '';
-    onTranscript(combined, endInfo);
+    onTranscript(combined, endInfo && { ...endInfo, holdMs: 0 });
   };
 
   ws.addEventListener('message', (event: MessageEvent) => {
@@ -155,7 +166,7 @@ export async function createSarvamSTT(
           if (!utteranceStart) utteranceStart = Date.now();
           // Speaking again while a fragment is held: give the words time to
           // arrive, but not forever, in case it was only noise.
-          if (holdTimer) { clearTimeout(holdTimer); holdTimer = setTimeout(releaseHeld, 1500); }
+          if (holdTimer) { clearTimeout(holdTimer); holdTimer = setTimeout(releaseHeld, 1500); cancelTentative(); }
           onActivity?.();
           onSpeechStart?.('vad');
         } else if (signal === 'END_SPEECH') {

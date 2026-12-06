@@ -28,7 +28,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
-import { rmSync, mkdirSync, openSync } from 'node:fs';
+import { rmSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
@@ -1998,6 +1998,73 @@ async function guardrailsScenario(mocks) {
   check(n, 'a business that did not opt in has guardrails off and no flags', quiet.enabled === false && quiet.events?.length === 0, JSON.stringify(quiet));
 }
 
+// Speculative start (sectors.speculative_start, migration 0037): an Indian "patient" business (Sarvam, 500 ms settle
+// hold) with a realistic model (first token 400 ms) and voice (150 ms). Flag off vs on; the caller finishes cleanly
+// vs carries on during the hold. SIMULATOR numbers only.
+async function speculativeScenario(mocks) {
+  const n = 'speculative start';
+  console.log('\n▶ Speculative start through the end-of-turn hold (India, Sarvam, 500 ms settle)');
+  const number = '+918047100066', from = '+919812345666', key = 'in_spec';
+  await setupBusiness({ key, name: 'Speculative Dental', country: 'IN', phone: '+919876500066', number, provider: 'plivo',
+    voice: { voice_language: 'hi', stt_provider: 'sarvam', tts_provider: 'sarvam' }, tuning: 'auto' });
+  const got = await api('GET', `/admin/sectors/${key}/voice`);
+  check(n, 'off by default; the operator can switch it on', got.speculativeStart === false);
+  mocks.faults.llmDelayMs = 400;
+  mocks.faults.ttsDelayMs = 150;
+  const clean = ['Tell me about your services please.'];
+  const cont = ['I want to book an appointment', 'for tomorrow morning at ten.'];
+  const run = async (on, lines) => {
+    await api('PUT', `/admin/sectors/${key}/voice`, { speculative_start: on });
+    const r = {};
+    const call = await placeCall(mocks, {
+      carrier: 'plivo', number, from,
+      drive: async ({ call, quiet }) => {
+        for (let i = 0; i < 30 && !mocks.sttKind(); i++) await sleep(100);
+        const llm0 = mocks.log.anthropic.filter(a => a.stream).length;
+        const f0 = call.audioFrames, m0 = call.marks, t = Date.now();
+        await mocks.say(lines[0]);
+        if (lines[1]) { await sleep(250); await mocks.say(lines[1]); }   // carries on inside the 500 ms hold
+        await quiet(t);
+        r.llmCalls = mocks.log.anthropic.filter(a => a.stream).length - llm0;
+        r.frames = call.audioFrames - f0;
+        r.marks = call.marks - m0;
+      },
+    });
+    await sleep(600);
+    const td = await api('GET', `/admin/calls/${call.callSid}/turns`).catch(() => ({ turns: [] }));
+    const tr = sql(`SELECT turns FROM transcripts WHERE call_sid = '${call.callSid}'`);
+    r.turns = td.turns ?? [];
+    r.history = tr[0] ? JSON.parse(tr[0].turns) : [];
+    return r;
+  };
+  try {
+    const offClean = await run(false, clean), onClean = await run(true, clean);
+    // Where the time went in the speculative run: relay-side stamps from the Worker log (diagnostic only).
+    try {
+      const log = readFileSync(join(STATE, 'wrangler.log'), 'utf8').split('\n').filter(l => /\[spec\]|first-token|first-chunk-emitted|loadHistory|orders\+products/.test(l));
+      console.log('  worker log (spec / model stamps):\n    ' + log.slice(-14).map(l => l.replace(/\x1b\[[0-9;]*m/g, '').trim().slice(0, 140)).join('\n    '));
+    } catch (e) { console.log('  (no worker log: ' + e.message + ')'); }
+    const offCont = await run(false, cont), onCont = await run(true, cont);
+    const sent = r => r.turns[0]?.t_first_sent;
+    const stamps = r => { const t = r.turns[0] ?? {}; return `hold ${t.hold_ms} final ${t.t_final} phrase ${t.t_first_phrase} tts ${t.t_first_tts} sent ${t.t_first_sent}`; };
+    console.log(`  timeline (ms after speech end): clean off [${stamps(offClean)}]; clean on [${stamps(onClean)}]`);
+    console.log(`  SIMULATOR speech_end → first_sent (LLM 400 ms, TTS 150 ms, hold 500 ms): caller finishes cleanly: off ${sent(offClean)} ms, on ${sent(onClean)} ms; carries on: off ${sent(offCont)} ms, on ${sent(onCont)} ms`);
+    check(n, 'off: today\'s behaviour — one model call, hold recorded (~500 ms), first audio after hold + model + voice', offClean.llmCalls === 1 && offClean.turns.length === 1 && offClean.turns[0].hold_ms >= 450 && sent(offClean) >= 950, `${offClean.llmCalls} call(s), hold ${offClean.turns[0]?.hold_ms}, sent ${sent(offClean)}`);
+    check(n, 'on, caller finishes cleanly: still one model call, one turn, one reply', onClean.llmCalls === 1 && onClean.turns.length === 1 && onClean.history.filter(t => t.role === 'assistant').length === offClean.history.filter(t => t.role === 'assistant').length, `${onClean.llmCalls} call(s), ${onClean.turns.length} turn(s)`);
+    check(n, 'on, caller finishes cleanly: first audio is earlier by about the hold', sent(offClean) - sent(onClean) >= 350 && onClean.turns[0].hold_ms >= 450, `off ${sent(offClean)} → on ${sent(onClean)}, hold ${onClean.turns[0]?.hold_ms}`);
+    check(n, 'on, clean: the audio played is the same as with the flag off', onClean.marks === offClean.marks && Math.abs(onClean.frames - offClean.frames) <= 2, `marks ${onClean.marks}/${offClean.marks}, frames ${onClean.frames}/${offClean.frames}`);
+    check(n, 'on, caller continues: the early reply was started (exactly one extra model call, no tool round) and thrown away', onCont.llmCalls === offCont.llmCalls + 1, `${onCont.llmCalls} vs ${offCont.llmCalls} model calls`);
+    check(n, 'on, caller continues: one reply is heard, same audio as flag off, no double reply', onCont.marks === offCont.marks && Math.abs(onCont.frames - offCont.frames) <= 2, `marks ${onCont.marks}/${offCont.marks}, frames ${onCont.frames}/${offCont.frames}`);
+    const users = onCont.history.filter(t => t.role === 'user'), bots = onCont.history.filter(t => t.role === 'assistant');
+    check(n, 'on, caller continues: history is clean — one caller turn with both parts, one reply, no partial turn', users.length === 1 && /book an appointment for tomorrow morning at ten/.test(users[0].content) && bots.length === 1, JSON.stringify(onCont.history.map(t => `${t.role}:${t.content.slice(0, 40)}`)));
+    check(n, 'on, caller continues: the timeline has one turn, and the tool ran once (not for the discarded reply)', onCont.turns.length === 1 && onCont.turns[0].tools.length === offCont.turns[0].tools.length && onCont.turns[0].outcome === 'done', `${onCont.turns.length} turn(s), tools ${onCont.turns[0]?.tools.length}/${offCont.turns[0]?.tools.length}`);
+  } finally {
+    mocks.faults.llmDelayMs = 0;
+    mocks.faults.ttsDelayMs = 0;
+    await api('PUT', `/admin/sectors/${key}/voice`, { speculative_start: false });
+  }
+}
+
 // GET /admin/latency over everything the scenarios above just recorded.
 async function latencyApiScenario() {
   console.log('\n▶ latency report API');
@@ -2040,6 +2107,7 @@ try {
   if (!only || 'barge'.includes(only) || 'backchannel'.includes(only)) await backchannelScenario(mocks);
   if (!only || 'barge'.includes(only) || 'stop'.includes(only)) await stopWordScenario(mocks);
   if (!only || 'engine'.includes(only)) await engineScenario(mocks);
+  if (!only || 'speculative'.includes(only)) await speculativeScenario(mocks);
   if (!only || 'guards'.includes(only)) await guardsScenario(mocks);
   if (!only || 'hangup'.includes(only) || 'guards'.includes(only)) await hangupScenario(mocks);
   if (!only || 'voice'.includes(only) || 'feel'.includes(only)) await voiceFeelScenario(mocks);
