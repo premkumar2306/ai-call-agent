@@ -272,8 +272,9 @@ export const INDIA_VOICE_RULES = `
 // `name` is the assistant's spoken name (assistantNameOf(meta)); callers
 // always pass it. The default is what the US business has always been called,
 // so its prompt (pinned by test/us-unchanged.test.ts) is unchanged.
-export function buildAgentRules(businessType: string, bizName: string, channel: Channel = 'voice', vertical: Vertical = VERTICALS.general, language: VoiceLanguage = 'en', name = 'Mogi', guardrails = '', indiaVoice = false): string {
-  const v = vertical.prompt;
+export function buildAgentRules(businessType: string, bizName: string, channel: Channel = 'voice', vertical: Vertical = VERTICALS.general, language: VoiceLanguage = 'en', name = 'Mogi', guardrails = '', indiaVoice = false, focused = false): string {
+  // `focused` (businesses on the turn-taking engine, voice): details are asked for one at a time.
+  const v = focused && channel === 'voice' && vertical.prompt.booking3Focused ? { ...vertical.prompt, booking3: vertical.prompt.booking3Focused } : vertical.prompt;
   const style = channel === 'voice'
     ? `SPEAKING (everything you write is read aloud by a voice on a phone line):
 - Open with a very short first sentence (one to five words, e.g. "Yes, we do." / "Sure." / "We're at 320 Lexington Drive."), so the caller hears you right away; then at most one more short sentence. Under 35 words in all, then stop. Answer exactly what was asked — the caller can ask for more. Never recite the whole menu or all the hours unprompted; name two or three highlights and offer more.
@@ -363,7 +364,7 @@ export function buildSystemPrompt(opts: {
 }): Anthropic.TextBlockParam[] {
   const bizName = opts.sectorMeta?.name ?? opts.businessType;
   const stable = opts.stable
-    ?? `${buildAgentRules(opts.businessType, bizName, opts.channel, getVertical(opts.sectorMeta), resolveVoiceSettings(opts.sectorMeta).language, assistantNameOf(opts.sectorMeta), guardrailsEnabled(opts.sectorMeta) ? guardrailPrompt(opts.sectorMeta) : '', opts.sectorMeta?.countryCode === 'IN')}\n\n${buildBusinessProfile(opts.businessType, opts.sectorMeta, opts.products)}`;
+    ?? `${buildAgentRules(opts.businessType, bizName, opts.channel, getVertical(opts.sectorMeta), resolveVoiceSettings(opts.sectorMeta).language, assistantNameOf(opts.sectorMeta), guardrailsEnabled(opts.sectorMeta) ? guardrailPrompt(opts.sectorMeta) : '', opts.sectorMeta?.countryCode === 'IN', opts.sectorMeta?.tuning?.turnTaking === 'engine')}\n\n${buildBusinessProfile(opts.businessType, opts.sectorMeta, opts.products)}`;
   return [
     { type: 'text', text: stable, cache_control: { type: 'ephemeral' } },
     { type: 'text', text: describeCaller(opts.session, opts.orders, opts.sectorMeta) },

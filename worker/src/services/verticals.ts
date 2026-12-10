@@ -67,6 +67,8 @@ export interface Vertical {
     booking1: string;
     booking2: string;
     booking3: string;
+    /** booking3 for businesses on the turn-taking engine: one thing per question, nothing re-asked. */
+    booking3Focused?: string;
     corrections: string;
     afterBooking: string;
     transfer: string;
@@ -153,6 +155,7 @@ const CLINIC: Vertical = {
     booking1: `1. Work out what the visit is for and which doctor. If they ask for a doctor by name, use that doctor. Otherwise pick the service that fits what they said (a consultation when unsure) and leave the doctor open so the earliest free doctor is offered — or the doctor whose specialty plainly matches (teeth → the dentist). Never suggest what the problem might be.`,
     booking2: `2. When they want to come in, call check_availability with the service's [id], the doctor_id if they want a particular doctor, plus preferred_date (YYYY-MM-DD from the dates below), time_of_day and preferred_time if they mentioned them. Offer the times it returns (each says which doctor). If it says requested_open, book that requested_slot in the same turn — they already chose it.`,
     booking3: `3. Once they've picked a time (not before — don't ask for details while they're still asking questions), get the patient's name, whether they've visited the clinic before (or their age), and the reason for the visit — in one short question, skipping anything you already have from this call. The patient may not be the caller (a parent booking for a child). Their callback number is the one they're calling from; only ask for a number if book_appointment says it needs one.`,
+    booking3Focused: `3. Once they've picked a time (not before — don't ask for details while they're still asking questions), get the patient's name, then whether they've visited the clinic before (or their age). Ask for ONE thing per reply — never two in the same question. What they asked to book is the reason for the visit (a cleaning, a root canal, a check-up, tooth pain): don't ask for a reason when they've already said why they're coming; only if it's a general consultation and they never said why, ask once, briefly. Skip anything you already have from this call. The patient may not be the caller (a parent booking for a child). Their callback number is the one they're calling from; only ask for a number if book_appointment says it needs one.`,
     corrections: `- Corrections after booking (name misheard, different number, age, reason for the visit): update_booking on that booking — not a message.`,
     afterBooking: `5. After booking, ask if there's anything else. Don't suggest extra services.`,
     transfer: `- Wants a person, or needs something only staff can do (reports, refunds, a doctor calling them back): transfer_to_staff. If the clinic is closed or there's no answer, take_message instead.`,

@@ -15,7 +15,7 @@ function frame(db: number): Uint8Array {
 function harness() {
   let now = 0;
   const log: string[] = [];
-  const agent = { busy: false, playing: false, playedMs: 0, spoken: '', asked: false };
+  const agent = { busy: false, playing: false, playedMs: 0, spoken: '', asked: false, many: false };
   const host: EngineHost = {
     agentBusy: () => agent.busy,
     agentPlaying: () => agent.playing,
@@ -23,6 +23,7 @@ function harness() {
     spokenRecently: () => agent.spoken,
     lastAudioEndAt: () => -1e9,
     heardAsked: () => agent.asked,
+    askedMany: () => agent.many,
     pause: () => { if (!agent.playing) return false; agent.playing = false; log.push(`pause@${now}`); return true; },
     resume: () => { agent.playing = true; log.push(`resume@${now}`); },
     stop: (cause) => { agent.playing = false; agent.busy = false; log.push(`stop:${cause}@${now}`); },
@@ -119,5 +120,45 @@ describe('TurnTakingEngine', () => {
     h.engine.final('did you bring the old reports', { signal: 'speech_final', at: 0, confidence: 0.85 });
     h.run(600, -42);
     expect(h.log.some(l => l.startsWith('stop'))).toBe(false);
+  });
+
+  it('never leaves more than about 1.5 s of silence, even while late words are still expected', () => {
+    const h = harness();
+    h.run(1000, -45);
+    h.run(1200, -22);
+    h.engine.final('I need a cleaning', { signal: 'utterance_end', at: 0, confidence: 0.9 });
+    h.run(1000, -45);
+    h.engine.interim('for my', 0.9);        // would otherwise hold the turn for its final (up to 1.3 s more)
+    h.run(400, -45);
+    expect(h.log.filter(l => l.startsWith('commit'))).toEqual([]);
+    h.run(400, -45);   // 1.5 s after the voice (+ the 200 ms level average trailing off)
+    expect(h.log.some(l => l.startsWith('commit:I need a cleaning'))).toBe(true);
+  });
+
+  it('a short answer to a two-part question waits for the second part', () => {
+    const h = harness();
+    h.run(1000, -45);
+    Object.assign(h.agent, { asked: true, many: true });
+    h.run(800, -22);
+    h.engine.final('Priya Sharma.', { signal: 'speech_final', at: 0, confidence: 0.9 });
+    h.run(300, -45);
+    expect(h.log.filter(l => l.startsWith('commit'))).toEqual([]);   // not the 150 ms "complete" hold
+    h.run(500, -22);
+    h.engine.final('New patient.', { signal: 'speech_final', at: 0, confidence: 0.9 });
+    h.run(1200, -45);
+    expect(h.log.filter(l => l.startsWith('commit'))).toEqual([expect.stringMatching(/^commit:Priya Sharma\. New patient\./)]);
+  });
+});
+
+describe('booking questions for engine businesses', () => {
+  it('ask one thing at a time and treat the requested service as the reason (engine only)', async () => {
+    const { buildAgentRules } = await import('../src/services/turn.service');
+    const { VERTICALS } = await import('../src/services/verticals');
+    const legacy = buildAgentRules('c', 'Clinic', 'voice', VERTICALS.clinic, 'en', 'Mogi', '', true, false);
+    const engine = buildAgentRules('c', 'Clinic', 'voice', VERTICALS.clinic, 'en', 'Mogi', '', true, true);
+    expect(legacy).toContain('and the reason for the visit — in one short question');
+    expect(engine).not.toContain('in one short question');
+    expect(engine).toContain('Ask for ONE thing per reply');
+    expect(buildAgentRules('c', 'Clinic', 'chat', VERTICALS.clinic, 'en', 'Mogi', '', true, true)).toContain('in one short question');
   });
 });

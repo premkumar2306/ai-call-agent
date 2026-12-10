@@ -18,6 +18,7 @@ export interface EngineHost {
   spokenRecently(): string;      // for echo detection
   lastAudioEndAt(): number;
   heardAsked(): boolean;         // the reply heard so far asked a question
+  askedMany?(): boolean;         // ...and that question asked for more than one thing
   pause(): boolean;              // stop audio, keep the position; false if nothing to pause
   resume(): void;                // carry on from the last word boundary
   stop(cause: string, heard?: string): void;   // drop the reply for good
@@ -45,6 +46,7 @@ const WORD_ONLY_VOICED_MS = 350;
 const ECHO_TAIL_MS = 1500;
 const NOISY_EXTRA_MS = 300, PATIENT_EXTRA_MS = 200, MAX_EXTENSION_MS = 1500;
 const FINAL_WAIT_MS = 1300;    // an interim's final can come this late (Deepgram UtteranceEnd 1 s)
+const MAX_QUIET_WAIT_MS = 1500; // however unfinished it looked: answer once the caller has been quiet this long
 const UNSURE_CONF = 0.6;       // a final below this needs caller voice on the line to count
 const HISTORY = 400, WARMUP = 25, FRAME = 160;
 
@@ -53,13 +55,14 @@ const tokens = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, 
 const join = (a: string, b: string) => [a, b].filter(Boolean).join(' ');
 
 /** Is this utterance a finished turn? */
-export function judgeTurn(text: string, lang: VoiceLanguage, ctx: { agentAsked: boolean; signal?: string }): Verdict {
+export function judgeTurn(text: string, lang: VoiceLanguage, ctx: { agentAsked: boolean; askedMany?: boolean; signal?: string }): Verdict {
   const t = text.trim();
   if (!t) return 'incomplete';
   // A dangling word or "…" (English without closing punctuation too, unless it ends on a number).
   if (looksIncomplete(t, lang) && !(lang === 'en' && /\d$/.test(t))) return 'incomplete';
   if (/[?？]["')]?$/.test(t) || ctx.signal?.startsWith('flux_')) return 'complete';
-  if (ctx.agentAsked && t.split(/\s+/).length <= 6) return 'complete';   // "Priya Sharma.", "Yes."
+  // A short answer to what we just asked ("Priya Sharma.", "Yes."), unless we asked for two things at once.
+  if (ctx.agentAsked && !ctx.askedMany && t.split(/\s+/).length <= 6) return 'complete';
   return 'ambiguous';
 }
 
@@ -113,6 +116,8 @@ export class TurnTakingEngine {
   private lastDirectedAt = -1e9;
   private voicedSince = -1e9;     // start of the current directed run
   private voicedRun = 0;
+  private lastNearVoiceAt = -1e9; // last frame of voice at about the caller's level
+  private resumesThisReply = 0;
   private voiceLevels: { t: number; avg: number; near: boolean }[] = [];   // voice frames, last 3 s
   private callerLevel = NaN;
   private callerSamples: number[] = [];
@@ -155,7 +160,11 @@ export class TurnTakingEngine {
     const voiced = h.ready && d > noise + VOICE_DB;
     // Directed: loud enough to be the caller talking into the phone (also above the noise's tail).
     const directed = h.ready && avg > Math.max(noise + VOICE_DB, h.tail) && near;
-    if (h.ready && avg > noise + VOICE_DB) this.voiceLevels.push({ t: now, avg: clean, near });
+    if (h.ready && avg > noise + VOICE_DB) {
+      this.voiceLevels.push({ t: now, avg: clean, near });
+      if (near) this.lastNearVoiceAt = now;
+    }
+    if (this.host.audioPlayedMs() === 0 && !this.paused) this.resumesThisReply = 0;
     while (this.voiceLevels.length && this.voiceLevels[0]!.t < now - 3000) this.voiceLevels.shift();
     this.recentVoiced.push(voiced ? 1 : 0);
     if (this.recentVoiced.length > 10) this.recentVoiced.shift();
@@ -184,6 +193,7 @@ export class TurnTakingEngine {
         this.paused = undefined;
         this.resumedAt = now;
         this.stats.resumes++;
+        this.resumesThisReply++;
         this.callerSamples = [];
         this.host.resume();
       }
@@ -193,7 +203,9 @@ export class TurnTakingEngine {
     if (this.host.audioPlayedMs() < MIN_AUDIO_MS || now - this.resumedAt < REFRACTORY_MS) return;
     if (avg <= Math.max(h.med + ONSET.margin[this.level], h.tail + ONSET.tailMargin)) return;
     if (!Number.isNaN(this.callerLevel) && cleanDb(avg, h.med) < this.callerLevel - DIRECTED_GATE_DB) return;
-    if (this.recentVoiced.reduce((a, b) => a + b, 0) < 5 || !this.host.pause()) return;
+    // Just after a resume, only steadier voice pauses it again (fragments and "haan" made it stutter).
+    const again = this.resumesThisReply > 0 && now - this.resumedAt < 2000;
+    if (this.recentVoiced.reduce((a, b) => a + b, 0) < (again ? 7 : 5) || !this.host.pause()) return;
     this.paused = { at: now, onsetAt: this.voicedSince, lastWordsAt: -1e9 };
     this.stats.pauses++;
     this.stats.yieldMs ??= Math.max(0, now - this.voicedSince);
@@ -273,18 +285,22 @@ export class TurnTakingEngine {
     this.pending = join(this.pending, t);
     this.pendingEnd = end;
     const verdict = !this.host.agentBusy() && isDiscourseOnly(this.pending, this.opts.lang) ? 'incomplete'
-      : judgeTurn(this.pending, this.opts.lang, { agentAsked: this.host.heardAsked(), signal: end?.signal });
+      : judgeTurn(this.pending, this.opts.lang, { agentAsked: this.host.heardAsked(), askedMany: this.host.askedMany?.(), signal: end?.signal });
     const noisy = (this.snrDb ?? 99) < 12;
     this.holdStartedAt = now;
     this.holdUntil = now + HOLD_MS[verdict] + (verdict === 'complete' ? 0 : (noisy ? NOISY_EXTRA_MS : 0) + (this.opts.patient ? PATIENT_EXTRA_MS : 0));
   }
 
   private holdTick(now: number) {
-    if (!this.pending || !this.holdUntil || now < this.holdUntil) return;
-    const talking = now - this.lastDirectedAt < 200 && this.voicedRun >= 200;
-    if (now - this.openInterimAt < FINAL_WAIT_MS || (talking && now - this.holdStartedAt < HOLD_MS.incomplete + MAX_EXTENSION_MS)) {
-      this.holdUntil = now + 100;
-      return;
+    if (!this.pending || !this.holdUntil) return;
+    // Waits never stack past MAX_QUIET_WAIT_MS of the caller being quiet (a 3–4 s silence is worse than early).
+    if (now - Math.max(this.lastNearVoiceAt, this.holdStartedAt - 300) < MAX_QUIET_WAIT_MS) {
+      if (now < this.holdUntil) return;
+      const talking = now - this.lastDirectedAt < 200 && this.voicedRun >= 200;
+      if (now - this.openInterimAt < FINAL_WAIT_MS || (talking && now - this.holdStartedAt < HOLD_MS.incomplete + MAX_EXTENSION_MS)) {
+        this.holdUntil = now + 100;
+        return;
+      }
     }
     const [text, end] = [this.pending, this.pendingEnd];
     this.pending = '';
