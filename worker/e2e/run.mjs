@@ -131,7 +131,9 @@ const ALL_DAY = Object.fromEntries(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 's
 // `tuning`: call-feel settings (migration 0035). Left out, an Indian business is pinned to the plain
 // "normal" feel so the older scenarios keep testing the behaviour they were written for; 'auto' leaves
 // it automatic (the calmer Indian defaults); an object sets exactly those fields.
-const PINNED_NORMAL = { speaking_rate: 'normal', interruption_sensitivity: 'normal', endpointing: 'normal', noise_cancellation: false };
+// The older barge-in scenarios test the legacy rules (still the path for Sarvam lines and opted-out businesses):
+// pinned here. Everything else runs on the default, the turn-taking engine.
+const PINNED_NORMAL = { speaking_rate: 'normal', interruption_sensitivity: 'normal', endpointing: 'normal', noise_cancellation: false, turn_taking: 'legacy' };
 async function setupBusiness({ key, name, country, phone, number, provider, voice, vertical, tuning }) {
   const india = country === 'IN';
   await api('POST', '/admin/sectors', {
@@ -994,7 +996,7 @@ async function engineScenario(mocks) {
     const eng = (td.turns ?? []).map(t => t.barge?.engine).filter(Boolean);
     check(n, 'per-turn engine numbers are stored (pauses, resumes, line level; no words)', eng.length >= 1 && eng.some(e => e.pauses >= 1) && !/appointment|services/i.test(JSON.stringify(eng)), JSON.stringify(eng).slice(0, 200));
   } finally {
-    await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, turn_taking: null });
+    await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL });
   }
 }
 

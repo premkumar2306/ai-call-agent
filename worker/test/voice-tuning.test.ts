@@ -7,7 +7,7 @@ describe('resolveTuning', () => {
   it('a US business (or none) is exactly today: normal everything, nothing sent', () => {
     for (const m of [null, undefined, { countryCode: 'US' }, {}]) {
       const t = resolveTuning(m);
-      expect(t).toMatchObject({ speakingRate: 'normal', rate: 1, interruption: 'normal', endpointing: 'normal', noiseCancellation: false });
+      expect(t).toMatchObject({ speakingRate: 'normal', rate: 1, interruption: 'normal', endpointing: 'normal', noiseCancellation: false, turnTaking: 'engine' });
       expect(isDefaultTuning(t)).toBe(true);
     }
   });
@@ -47,5 +47,15 @@ describe('voice requests', () => {
   it('Sarvam: pace only when set', () => {
     expect(sarvamTtsBody({ apiKey: 'k', language: 'hi' }, 'x').pace).toBeUndefined();
     expect(sarvamTtsBody({ apiKey: 'k', language: 'hi', pace: 0.9 }, 'x').pace).toBe(0.9);
+  });
+});
+
+describe('turn-taking default', () => {
+  it('is the engine unless chosen otherwise; Sarvam lines stay on legacy', () => {
+    expect(resolveTuning(null).turnTaking).toBe('engine');
+    expect(resolveTuning({ countryCode: 'IN' }).turnTaking).toBe('engine');
+    expect(resolveTuning({ tuning: { turnTaking: 'legacy' } }).turnTaking).toBe('legacy');
+    expect(resolveTuning({ voice: { sttProvider: 'sarvam' } }).turnTaking).toBe('legacy');
+    expect(resolveTuning({ voice: { sttProvider: 'sarvam' }, tuning: { turnTaking: 'engine' } }).turnTaking).toBe('engine');
   });
 });

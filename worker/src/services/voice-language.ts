@@ -64,7 +64,7 @@ export const INTERRUPTION_LEVELS = ['low', 'normal', 'high'] as const;
 export type InterruptionLevel = typeof INTERRUPTION_LEVELS[number];
 export const ENDPOINTING_MODES = ['patient', 'normal'] as const;
 export type EndpointingMode = typeof ENDPOINTING_MODES[number];
-/** Who decides turn-taking: today's scattered rules, or the TurnTakingEngine (0036). Never automatic. */
+/** Who decides turn-taking: the TurnTakingEngine (default) or the legacy rules (0036; NULL = automatic). */
 export const TURN_TAKING_MODES = ['legacy', 'engine'] as const;
 export type TurnTakingMode = typeof TURN_TAKING_MODES[number];
 
@@ -91,7 +91,7 @@ export const SPEAKING_RATE_VALUE: Record<SpeakingRate, number> = { slow: 0.9, no
 /** Deepgram endpointing (ms) for "patient"; "normal" keeps DG_ENDPOINTING_MS / 250. */
 export const PATIENT_ENDPOINTING_MS = 700;
 
-export function resolveTuning(meta: { countryCode?: string; tuning?: VoiceTuning | null } | null | undefined): ResolvedTuning {
+export function resolveTuning(meta: { countryCode?: string; tuning?: VoiceTuning | null; voice?: { sttProvider?: string } } | null | undefined): ResolvedTuning {
   const t = meta?.tuning ?? {};
   const india = meta?.countryCode === 'IN';
   const speakingRate = t.speakingRate ?? (india ? 'slow' : 'normal');
@@ -101,12 +101,13 @@ export function resolveTuning(meta: { countryCode?: string; tuning?: VoiceTuning
     interruption: t.interruption ?? (india ? 'low' : 'normal'),
     endpointing: t.endpointing ?? (india ? 'patient' : 'normal'),
     noiseCancellation: t.noiseCancellation ?? india,
-    turnTaking: t.turnTaking ?? 'legacy',
+    // The engine for everyone unless a business chose legacy; Sarvam lines (no interim words) stay on legacy.
+    turnTaking: t.turnTaking ?? (meta?.voice?.sttProvider === 'sarvam' ? 'legacy' : 'engine'),
   };
 }
 
 export function isDefaultTuning(t: ResolvedTuning): boolean {
-  return t.speakingRate === 'normal' && t.interruption === 'normal' && t.endpointing === 'normal' && !t.noiseCancellation && t.turnTaking === 'legacy';
+  return t.speakingRate === 'normal' && t.interruption === 'normal' && t.endpointing === 'normal' && !t.noiseCancellation && t.turnTaking === 'engine';
 }
 
 /** Validates the tuning fields of an admin request (snake_case). null clears a field back to automatic. */

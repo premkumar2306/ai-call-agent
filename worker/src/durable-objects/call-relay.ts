@@ -368,6 +368,7 @@ export class CallRelay extends DurableObject<Env> {
   private openStt(gen: number): Promise<Stt> {
     // Engine mode: the STT only reports (words, endpoints); holds, confidence and barge-in are the engine's.
     if (this.tuning.turnTaking === 'engine') {
+      this.engine ??= this.createEngine();   // the socket can open before the business's settings land
       return createStt(
         this.env,
         this.voice,
@@ -584,7 +585,7 @@ export class CallRelay extends DurableObject<Env> {
     const gen = this.sttGen;
     applyVoice();
     // After the voice (the engine uses its language): the engine owns turn-taking from here.
-    if (next.turnTaking === 'engine') this.engine = this.createEngine();
+    this.engine = next.turnTaking === 'engine' ? this.createEngine() : undefined;
     if (sttChanged && gen === this.sttGen && this.twWs?.readyState === WebSocket.OPEN) {
       this.stt.close();
       this.stt = { sendAudio: () => {}, close: () => {} };
