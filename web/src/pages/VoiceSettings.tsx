@@ -72,7 +72,7 @@ export default function VoiceSettings({ base, auth, sectors }: Props) {
           interruption_sensitivity: voice.interruptionSensitivity,
           endpointing: voice.endpointing,
           noise_cancellation: voice.noiseCancellation,
-          turn_taking: voice.turnTaking ?? 'legacy',
+          turn_taking: voice.turnTaking ?? 'engine',
         }),
       });
       const json = await res.json();
@@ -167,11 +167,10 @@ export default function VoiceSettings({ base, auth, sectors }: Props) {
         </div>
         <div className="field">
           <label htmlFor="vs-turns">Turn-taking</label>
-          <select id="vs-turns" className="input" value={voice?.turnTaking ?? 'legacy'} disabled={!voice} onChange={e => set({ turnTaking: e.target.value as Voice['turnTaking'] })}>
-            <option value="legacy">Standard</option>
-            <option value="engine">New engine (beta: pauses when the caller cuts in, built for noisy rooms)</option>
+          <select id="vs-turns" className="input" value={voice?.turnTaking ?? 'engine'} disabled={!voice} onChange={e => set({ turnTaking: e.target.value as Voice['turnTaking'] })}>
+            <option value="engine">Standard (pauses when the caller cuts in, built for noisy rooms)</option>
+            <option value="legacy">Previous behaviour</option>
           </select>
-          {voice && <span className="help">Switch on only when the Avery team asks you to.</span>}
         </div>
       </div>
       {voice && !voice.sarvamConfigured && (voice.sttProvider === 'sarvam' || voice.ttsProvider === 'sarvam') && (

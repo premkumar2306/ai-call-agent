@@ -368,6 +368,7 @@ export class CallRelay extends DurableObject<Env> {
   private openStt(gen: number): Promise<Stt> {
     // Engine mode: the STT only reports (words, endpoints); holds, confidence and barge-in are the engine's.
     if (this.tuning.turnTaking === 'engine') {
+      this.engine ??= this.createEngine();   // the socket can open before the business's settings land
       return createStt(
         this.env,
         this.voice,
@@ -379,8 +380,8 @@ export class CallRelay extends DurableObject<Env> {
           onClose: () => { if (gen === this.sttGen) this.handleSttDrop(); },
           debug: /^(1|true)$/i.test(this.env.DG_DEBUG ?? ''),
         },
-        (text, end) => { this.callerActive(); this.engine?.final(fixPhoneNumbers(text), end); },
-        () => { this.callerActive(); },
+        (text, end) => this.onFinalTranscript(text, end),
+        (reason) => this.onSpeechStartSignal(reason),
       );
     }
     return createStt(
@@ -404,9 +405,19 @@ export class CallRelay extends DurableObject<Env> {
         statementHoldMs: numEnv(this.env.DG_STATEMENT_HOLD_MS),
         debug: /^(1|true)$/i.test(this.env.DG_DEBUG ?? ''),
       },
-      (text, end) => { this.handleTranscript(fixPhoneNumbers(text), end); },
-      (reason) => { this.handleSpeechStart(reason); },
+      (text, end) => this.onFinalTranscript(text, end),
+      (reason) => this.onSpeechStartSignal(reason),
     );
+  }
+
+  // Routed by the call's current mode, not the one the socket was opened in: a call starts on the default
+  // (the engine) and switches when the business's settings land, and words heard meanwhile must not be lost.
+  private onFinalTranscript(text: string, end?: EndInfo) {
+    if (this.engine) { this.callerActive(); this.engine.final(fixPhoneNumbers(text), end); }
+    else this.handleTranscript(fixPhoneNumbers(text), end);
+  }
+  private onSpeechStartSignal(reason: 'vad' | 'interim') {
+    if (this.engine) this.callerActive(); else this.handleSpeechStart(reason);
   }
 
   // ── TurnTakingEngine (sectors.turn_taking = 'engine') ────────────────────
@@ -421,6 +432,12 @@ export class CallRelay extends DurableObject<Env> {
       heardAsked: () => {
         const playing = this.playHead?.chunk;
         return !!this.active?.chunks.some(c => !c.filler && (c.played || c === playing) && c.text.includes('?'));
+      },
+      // "May I have the name, and whether you've visited before?": a short answer may be only half of it.
+      askedMany: () => {
+        const playing = this.playHead?.chunk;
+        const q = this.active?.chunks.filter(c => !c.filler && (c.played || c === playing)).map(c => c.text).join(' ').match(/[^.?!]*\?/g)?.pop() ?? '';
+        return /,\s*and\b|\band (whether|if|your|the|what|when|how|which)\b/i.test(q);
       },
       pause: () => this.pausePlayback(),
       resume: () => this.resumePlayback(),
@@ -578,7 +595,7 @@ export class CallRelay extends DurableObject<Env> {
     const gen = this.sttGen;
     applyVoice();
     // After the voice (the engine uses its language): the engine owns turn-taking from here.
-    if (next.turnTaking === 'engine') this.engine = this.createEngine();
+    this.engine = next.turnTaking === 'engine' ? this.createEngine() : undefined;
     if (sttChanged && gen === this.sttGen && this.twWs?.readyState === WebSocket.OPEN) {
       this.stt.close();
       this.stt = { sendAudio: () => {}, close: () => {} };
@@ -1034,6 +1051,12 @@ export class CallRelay extends DurableObject<Env> {
       queued: t0 - receivedAt, laps: [], fillers: 0, outcome: 'done',
     };
     if (this.metrics.length < 100) this.metrics.push(metric);
+    // Engine numbers since the last turn started belong to that turn (its reply plays after runTurn returns).
+    // Before the first turn they are the greeting's, and go with turn 1.
+    if (this.engine) {
+      const prev = this.timelines[this.timelines.length - 1];
+      if (prev) prev.barge.engine = this.engine.takeStats();
+    }
     const tl = new TurnTimeline(finalAt, end);
     tl.sttAudioS = this.sttBytes / 8000;
     this.sttBytes = 0;
@@ -1135,7 +1158,6 @@ export class CallRelay extends DurableObject<Env> {
       clearInterval(watchdog);
       this.endTurn(turn);
       if (tl.bargeIn && tl.outcome === 'done') tl.outcome = 'interrupted';
-      if (this.engine) tl.barge.engine = this.engine.takeStats();
       if (spec?.discarded) {
         for (const [arr, x] of [[this.timelines, tl], [this.metrics, metric]] as const) { const i = (arr as unknown[]).indexOf(x); if (i >= 0) arr.splice(i, 1); }
         this.sttBytes += tl.sttAudioS * 8000;
@@ -1151,7 +1173,7 @@ export class CallRelay extends DurableObject<Env> {
     return {
       callSid: this.callSid, businessType: this.session?.businessType ?? '', provider: this.telephony.provider, turnN,
       sttProvider, ttsProvider: this.ttsProvider.name, llmModel: voiceModel(this.env),
-      endpointingMs: sttProvider === 'sarvam' || flux ? null : this.tuning.endpointing === 'patient' ? Math.max(PATIENT_ENDPOINTING_MS, numEnv(this.env.DG_ENDPOINTING_MS) ?? 0) : numEnv(this.env.DG_ENDPOINTING_MS) ?? 250,
+      endpointingMs: sttProvider === 'sarvam' || flux ? null : this.engine ? ENGINE_ENDPOINTING_MS : this.tuning.endpointing === 'patient' ? Math.max(PATIENT_ENDPOINTING_MS, numEnv(this.env.DG_ENDPOINTING_MS) ?? 0) : numEnv(this.env.DG_ENDPOINTING_MS) ?? 250,
       syncDtmfAt: this.syncDtmfAt,
     };
   }
@@ -1160,6 +1182,8 @@ export class CallRelay extends DurableObject<Env> {
   private async flushTurnMetrics(): Promise<void> {
     if (this.timelinesFlushed || !this.timelines.length) return;
     this.timelinesFlushed = true;
+    const last = this.timelines[this.timelines.length - 1];
+    if (this.engine && last) last.barge.engine = this.engine.takeStats();
     try {
       await saveTurnRows(this.env, this.timelines.map((tl, i) => toRow(tl, this.turnContext(i + 1))));
     } catch (e: any) {

@@ -131,7 +131,9 @@ const ALL_DAY = Object.fromEntries(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 's
 // `tuning`: call-feel settings (migration 0035). Left out, an Indian business is pinned to the plain
 // "normal" feel so the older scenarios keep testing the behaviour they were written for; 'auto' leaves
 // it automatic (the calmer Indian defaults); an object sets exactly those fields.
-const PINNED_NORMAL = { speaking_rate: 'normal', interruption_sensitivity: 'normal', endpointing: 'normal', noise_cancellation: false };
+// The older barge-in scenarios test the legacy rules (still the path for Sarvam lines and opted-out businesses):
+// pinned here. Everything else runs on the default, the turn-taking engine.
+const PINNED_NORMAL = { speaking_rate: 'normal', interruption_sensitivity: 'normal', endpointing: 'normal', noise_cancellation: false, turn_taking: 'legacy' };
 async function setupBusiness({ key, name, country, phone, number, provider, voice, vertical, tuning }) {
   const india = country === 'IN';
   await api('POST', '/admin/sectors', {
@@ -258,6 +260,12 @@ const CARRIERS = {
 };
 
 // ── One simulated call ───────────────────────────────────────────────────────
+
+/** Runs a scenario with the business on the legacy turn-taking rules, then back to the default (the engine). */
+async function onLegacy(key, run) {
+  await api('PUT', `/admin/sectors/${key}/voice`, { turn_taking: 'legacy' });
+  try { await run(); } finally { await api('PUT', `/admin/sectors/${key}/voice`, { turn_taking: null }); }
+}
 
 /** 20 ms of μ-law noise at `db` dBFS: a stand-in for the caller's voice on the line. */
 function voiceFrame(db) {
@@ -994,7 +1002,7 @@ async function engineScenario(mocks) {
     const eng = (td.turns ?? []).map(t => t.barge?.engine).filter(Boolean);
     check(n, 'per-turn engine numbers are stored (pauses, resumes, line level; no words)', eng.length >= 1 && eng.some(e => e.pauses >= 1) && !/appointment|services/i.test(JSON.stringify(eng)), JSON.stringify(eng).slice(0, 200));
   } finally {
-    await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, turn_taking: null });
+    await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL });
   }
 }
 
@@ -1062,7 +1070,8 @@ async function voiceFeelScenario(mocks) {
 
   // 2. Deepgram + Cartesia, explicit LOW / patient / slow.
   await setupBusiness({ key: 'in_feel', name: 'Feel Dental', country: 'IN', phone: '+919876500042', number: '+918047100042', provider: 'plivo',
-    tuning: { speaking_rate: 'slow', interruption_sensitivity: 'low', endpointing: 'patient', noise_cancellation: true } });
+    // The LOW checks below are the legacy rules (transcript-only STT mocks); the engine has its own scenario.
+    tuning: { speaking_rate: 'slow', interruption_sensitivity: 'low', endpointing: 'patient', noise_cancellation: true, turn_taking: 'legacy' } });
   const r = {};
   const sttBefore = mocks.log.stt.length, ttsBefore = mocks.log.tts.length;
   const call = await placeCall(mocks, {
@@ -2102,10 +2111,11 @@ try {
   for (const s of SCENARIOS) if (!only || s.name.toLowerCase().includes(only) || s.carrier === only || (only === 'razorpay' && s.key === 'in_exotel') || only === 'latency') await callScenario(mocks, s);
   if (!only || 'plivo'.includes(only)) await plivoScenario(mocks);
   if (!only || 'latency'.includes(only)) await latencyApiScenario();
-  if (!only || 'barge'.includes(only)) await bargeInScenario(mocks);
-  if (!only || 'barge'.includes(only) || 'yield'.includes(only)) await yieldDefaultScenario(mocks);
-  if (!only || 'barge'.includes(only) || 'backchannel'.includes(only)) await backchannelScenario(mocks);
-  if (!only || 'barge'.includes(only) || 'stop'.includes(only)) await stopWordScenario(mocks);
+  // These test the legacy rules with transcript-only STT mocks (no caller audio): the US business runs them on legacy.
+  if (!only || 'barge'.includes(only)) await onLegacy('us_twilio', () => bargeInScenario(mocks));
+  if (!only || 'barge'.includes(only) || 'yield'.includes(only)) await onLegacy('us_twilio', () => yieldDefaultScenario(mocks));
+  if (!only || 'barge'.includes(only) || 'backchannel'.includes(only)) await onLegacy('us_twilio', () => backchannelScenario(mocks));
+  if (!only || 'barge'.includes(only) || 'stop'.includes(only)) await onLegacy('us_twilio', () => stopWordScenario(mocks));
   if (!only || 'engine'.includes(only)) await engineScenario(mocks);
   if (!only || 'speculative'.includes(only)) await speculativeScenario(mocks);
   if (!only || 'guards'.includes(only)) await guardsScenario(mocks);

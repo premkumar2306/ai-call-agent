@@ -57,7 +57,7 @@ The engine is off for every business (`sectors.turn_taking` NULL = legacy) until
 
 1. Deploy the PR (merging to `main` runs the D1 migration `0036_turn_taking.sql`, which adds the column, NULL everywhere).
 2. Before: place the noisy-room calls above and save `npm run voice:report -- --business jas_dental --days 1`.
-3. Switch on: Admin site → the business → **Voice** → **Turn-taking: New engine (beta)** → Save. Or with the operator API:
+3. Switch on: Admin site → pick the business → **⚙ Settings** → **Assistant** tab → card "Language and voice" → **Turn-taking: New engine (beta)** → Save (hard-refresh if the dropdown is missing). Or with the operator API:
    ```
    curl -X PUT "$WORKER_URL/admin/sectors/jas_dental/voice" -H "X-Admin-Key: $ADMIN_KEY" \
      -H 'Content-Type: application/json' -d '{"turn_taking":"engine"}'
