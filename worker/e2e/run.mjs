@@ -1070,7 +1070,8 @@ async function voiceFeelScenario(mocks) {
 
   // 2. Deepgram + Cartesia, explicit LOW / patient / slow.
   await setupBusiness({ key: 'in_feel', name: 'Feel Dental', country: 'IN', phone: '+919876500042', number: '+918047100042', provider: 'plivo',
-    tuning: { speaking_rate: 'slow', interruption_sensitivity: 'low', endpointing: 'patient', noise_cancellation: true } });
+    // The LOW checks below are the legacy rules (transcript-only STT mocks); the engine has its own scenario.
+    tuning: { speaking_rate: 'slow', interruption_sensitivity: 'low', endpointing: 'patient', noise_cancellation: true, turn_taking: 'legacy' } });
   const r = {};
   const sttBefore = mocks.log.stt.length, ttsBefore = mocks.log.tts.length;
   const call = await placeCall(mocks, {
