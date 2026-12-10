@@ -261,6 +261,12 @@ const CARRIERS = {
 
 // ── One simulated call ───────────────────────────────────────────────────────
 
+/** Runs a scenario with the business on the legacy turn-taking rules, then back to the default (the engine). */
+async function onLegacy(key, run) {
+  await api('PUT', `/admin/sectors/${key}/voice`, { turn_taking: 'legacy' });
+  try { await run(); } finally { await api('PUT', `/admin/sectors/${key}/voice`, { turn_taking: null }); }
+}
+
 /** 20 ms of μ-law noise at `db` dBFS: a stand-in for the caller's voice on the line. */
 function voiceFrame(db) {
   const amp = 32768 * 10 ** (db / 20) * Math.sqrt(3);
@@ -2104,10 +2110,11 @@ try {
   for (const s of SCENARIOS) if (!only || s.name.toLowerCase().includes(only) || s.carrier === only || (only === 'razorpay' && s.key === 'in_exotel') || only === 'latency') await callScenario(mocks, s);
   if (!only || 'plivo'.includes(only)) await plivoScenario(mocks);
   if (!only || 'latency'.includes(only)) await latencyApiScenario();
-  if (!only || 'barge'.includes(only)) await bargeInScenario(mocks);
-  if (!only || 'barge'.includes(only) || 'yield'.includes(only)) await yieldDefaultScenario(mocks);
-  if (!only || 'barge'.includes(only) || 'backchannel'.includes(only)) await backchannelScenario(mocks);
-  if (!only || 'barge'.includes(only) || 'stop'.includes(only)) await stopWordScenario(mocks);
+  // These test the legacy rules with transcript-only STT mocks (no caller audio): the US business runs them on legacy.
+  if (!only || 'barge'.includes(only)) await onLegacy('us_twilio', () => bargeInScenario(mocks));
+  if (!only || 'barge'.includes(only) || 'yield'.includes(only)) await onLegacy('us_twilio', () => yieldDefaultScenario(mocks));
+  if (!only || 'barge'.includes(only) || 'backchannel'.includes(only)) await onLegacy('us_twilio', () => backchannelScenario(mocks));
+  if (!only || 'barge'.includes(only) || 'stop'.includes(only)) await onLegacy('us_twilio', () => stopWordScenario(mocks));
   if (!only || 'engine'.includes(only)) await engineScenario(mocks);
   if (!only || 'speculative'.includes(only)) await speculativeScenario(mocks);
   if (!only || 'guards'.includes(only)) await guardsScenario(mocks);
