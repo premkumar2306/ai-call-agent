@@ -380,8 +380,8 @@ export class CallRelay extends DurableObject<Env> {
           onClose: () => { if (gen === this.sttGen) this.handleSttDrop(); },
           debug: /^(1|true)$/i.test(this.env.DG_DEBUG ?? ''),
         },
-        (text, end) => { this.callerActive(); this.engine?.final(fixPhoneNumbers(text), end); },
-        () => { this.callerActive(); },
+        (text, end) => this.onFinalTranscript(text, end),
+        (reason) => this.onSpeechStartSignal(reason),
       );
     }
     return createStt(
@@ -405,9 +405,19 @@ export class CallRelay extends DurableObject<Env> {
         statementHoldMs: numEnv(this.env.DG_STATEMENT_HOLD_MS),
         debug: /^(1|true)$/i.test(this.env.DG_DEBUG ?? ''),
       },
-      (text, end) => { this.handleTranscript(fixPhoneNumbers(text), end); },
-      (reason) => { this.handleSpeechStart(reason); },
+      (text, end) => this.onFinalTranscript(text, end),
+      (reason) => this.onSpeechStartSignal(reason),
     );
+  }
+
+  // Routed by the call's current mode, not the one the socket was opened in: a call starts on the default
+  // (the engine) and switches when the business's settings land, and words heard meanwhile must not be lost.
+  private onFinalTranscript(text: string, end?: EndInfo) {
+    if (this.engine) { this.callerActive(); this.engine.final(fixPhoneNumbers(text), end); }
+    else this.handleTranscript(fixPhoneNumbers(text), end);
+  }
+  private onSpeechStartSignal(reason: 'vad' | 'interim') {
+    if (this.engine) this.callerActive(); else this.handleSpeechStart(reason);
   }
 
   // ── TurnTakingEngine (sectors.turn_taking = 'engine') ────────────────────
