@@ -163,7 +163,12 @@ export const CANNED: Record<'unsupported' | 'media' | 'voiceFailed' | 'rateLimit
 // Template bodies: same parameters, in the same order, as the English ones.
 // {{1}} business; confirmation/reminder/cancellation/no_show: {{2}} service, {{3}} when;
 // recall: {{2}} "6 months", {{3}} service; review_request: {{2}} link.
-export const TEMPLATE_BODIES: Record<'confirmation' | 'reminder' | 'cancellation' | 'missed_call' | 'recall' | 'no_show' | 'review_request', Record<DravidianLang, string>> = {
+export const TEMPLATE_BODIES: Record<'confirmation' | 'reminder' | 'cancellation' | 'missed_call' | 'recall' | 'no_show' | 'review_request' | 'confirmation_calendar', Record<DravidianLang, string>> = {
+  confirmation_calendar: {
+    kn: 'ನಮಸ್ಕಾರ, {{1}} ಇಂದ. ನಿಮ್ಮ {{2}} {{3}} ಕ್ಕೆ ಖಚಿತವಾಗಿದೆ.\nವಿಳಾಸ: {{4}}\nನಿಮ್ಮ ಕ್ಯಾಲೆಂಡರ್‌ಗೆ ಸೇರಿಸಿ: {{5}}\nಬದಲಾಯಿಸಬೇಕಾದರೆ ಇಲ್ಲೇ ಉತ್ತರಿಸಿ. ಸಂದೇಶಗಳನ್ನು ನಿಲ್ಲಿಸಲು STOP ಎಂದು ಕಳುಹಿಸಿ.',
+    te: 'నమస్కారం, {{1}} నుండి. మీ {{2}} {{3}} కి ఖరారైంది.\nచిరునామా: {{4}}\nమీ క్యాలెండర్‌లో చేర్చండి: {{5}}\nమార్చాలంటే ఇక్కడే రిప్లై చేయండి. మెసేజ్‌లు ఆపడానికి STOP అని పంపండి.',
+    ta: 'வணக்கம், {{1}} இலிருந்து. உங்கள் {{2}} {{3}} க்கு உறுதி செய்யப்பட்டது.\nமுகவரி: {{4}}\nஉங்கள் காலண்டரில் சேர்க்கவும்: {{5}}\nமாற்ற வேண்டுமென்றால் இங்கேயே பதில் அனுப்புங்கள். செய்திகளை நிறுத்த STOP என்று அனுப்புங்கள்.',
+  },
   confirmation: {
     kn: 'ನಮಸ್ಕಾರ, {{1}} ಇಂದ. ನಿಮ್ಮ {{2}} {{3}} ಕ್ಕೆ ಖಚಿತವಾಗಿದೆ. ಬದಲಾಯಿಸಬೇಕಾದರೆ ಇಲ್ಲೇ ಉತ್ತರಿಸಿ. ಸಂದೇಶಗಳನ್ನು ನಿಲ್ಲಿಸಲು STOP ಎಂದು ಕಳುಹಿಸಿ.',
     te: 'నమస్కారం, {{1}} నుండి. మీ {{2}} {{3}} కి ఖరారైంది. మార్చాలంటే ఇక్కడే రిప్లై చేయండి. మెసేజ్‌లు ఆపడానికి STOP అని పంపండి.',

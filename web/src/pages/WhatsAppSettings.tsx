@@ -10,15 +10,16 @@ import { Badge, Card, Notice, Status } from '../components/ui';
 interface Data {
   connected: boolean;
   number: { displayPhoneNumber: string | null; verifiedName: string | null; qualityRating: string | null } | null;
-  settings: { reminders: boolean; missedCallFollowup: boolean };
+  settings: { reminders: boolean; missedCallFollowup: boolean; calendarConfirmation: boolean };
   ready: Record<string, boolean>;
-  previews: Record<'confirmation' | 'reminder' | 'cancellation' | 'missed_call', string>;
+  previews: Record<'confirmation' | 'confirmation_calendar' | 'reminder' | 'cancellation' | 'missed_call', string>;
 }
 
 const PREVIEWS: { key: keyof Data['previews']; label: string }[] = [
   { key: 'reminder', label: 'Reminder, a day before' },
   { key: 'missed_call', label: 'After a missed call' },
   { key: 'confirmation', label: 'Booking confirmed' },
+  { key: 'confirmation_calendar', label: 'Booking confirmed, with calendar link' },
   { key: 'cancellation', label: 'Booking cancelled' },
 ];
 
@@ -64,7 +65,7 @@ export default function WhatsAppSettings({ base, auth, sector, name }: { base: s
         )}
       </Card>
 
-      <Card title="Automatic messages" description="Sent from your WhatsApp number. Both are off until you turn them on. Anyone who replies STOP (or बंद करो) gets no more of them.">
+      <Card title="Automatic messages" description="Sent from your WhatsApp number. Each is off until you turn it on. Anyone who replies STOP (or बंद करो) gets no more of them.">
         <label className="switch-row">
           <input type="checkbox" checked={data.settings.reminders} disabled={busy} onChange={e => save({ reminders: e.target.checked })} />
           <span className="what">
@@ -79,6 +80,16 @@ export default function WhatsAppSettings({ base, auth, sector, name }: { base: s
             <span className="muted small">
               When a caller hangs up early or leaves a message, invite them to continue on WhatsApp. At most once a week per caller.
               {data.ready.missed_call ? '' : ' Starts once the Avery team has this message approved by Meta.'}
+            </span>
+          </span>
+        </label>
+        <label className="switch-row">
+          <input type="checkbox" checked={data.settings.calendarConfirmation} disabled={busy} onChange={e => save({ calendarConfirmation: e.target.checked })} />
+          <span className="what">
+            <span className="strong">Calendar link in booking confirmations</span>
+            <span className="muted small">
+              The confirmation adds your address and a link to save the visit to Google Calendar.
+              {data.ready.confirmation_calendar ? '' : ' Starts once the Avery team has this message approved by Meta.'}
             </span>
           </span>
         </label>

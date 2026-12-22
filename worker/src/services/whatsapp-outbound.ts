@@ -59,19 +59,19 @@ export async function optedOut(env: Env, businessType: string, phoneHash: string
 
 // ── Per-business switches ────────────────────────────────────────────────────
 
-export interface WaBusinessSettings { reminders: boolean; missedCallFollowup: boolean }
+export interface WaBusinessSettings { reminders: boolean; missedCallFollowup: boolean; calendarConfirmation: boolean }
 
 export async function getBusinessSettings(env: Env, businessType: string): Promise<WaBusinessSettings> {
-  const row = await env.DB.prepare('SELECT reminders, missed_call_followup FROM wa_business_settings WHERE business_type = ?')
-    .bind(businessType).first<{ reminders: number; missed_call_followup: number }>().catch(() => null);
-  return { reminders: !!row?.reminders, missedCallFollowup: !!row?.missed_call_followup };
+  const row = await env.DB.prepare('SELECT reminders, missed_call_followup, calendar_confirmation FROM wa_business_settings WHERE business_type = ?')
+    .bind(businessType).first<{ reminders: number; missed_call_followup: number; calendar_confirmation: number }>().catch(() => null);
+  return { reminders: !!row?.reminders, missedCallFollowup: !!row?.missed_call_followup, calendarConfirmation: !!row?.calendar_confirmation };
 }
 
 export async function setBusinessSettings(env: Env, businessType: string, patch: Partial<WaBusinessSettings>): Promise<WaBusinessSettings> {
   const next = { ...(await getBusinessSettings(env, businessType)), ...patch };
-  await env.DB.prepare(`INSERT INTO wa_business_settings (business_type, reminders, missed_call_followup, updated_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT (business_type) DO UPDATE SET reminders = excluded.reminders, missed_call_followup = excluded.missed_call_followup, updated_at = excluded.updated_at`)
-    .bind(businessType, next.reminders ? 1 : 0, next.missedCallFollowup ? 1 : 0, Date.now()).run();
+  await env.DB.prepare(`INSERT INTO wa_business_settings (business_type, reminders, missed_call_followup, calendar_confirmation, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (business_type) DO UPDATE SET reminders = excluded.reminders, missed_call_followup = excluded.missed_call_followup, calendar_confirmation = excluded.calendar_confirmation, updated_at = excluded.updated_at`)
+    .bind(businessType, next.reminders ? 1 : 0, next.missedCallFollowup ? 1 : 0, next.calendarConfirmation ? 1 : 0, Date.now()).run();
   return next;
 }
 
@@ -113,6 +113,7 @@ export function previews(meta: SectorMeta | null | undefined, businessName: stri
   return {
     confirmation: fillTemplate(defaultFor('confirmation').body[lang], p3),
     reminder: fillTemplate(defaultFor('reminder').body[lang], p3),
+    confirmation_calendar: fillTemplate(defaultFor('confirmation_calendar').body[lang], [...p3, meta?.address || '-', 'https://calendar.google.com/…']),
     cancellation: fillTemplate(defaultFor('cancellation').body[lang], [businessName, sample, formatWhen('2026-11-18T10:30', lang)]),
     missed_call: fillTemplate(defaultFor('missed_call').body[lang], [businessName]),
     recall: fillTemplate(defaultFor('recall').body[lang], [businessName, monthsText(6, lang), sample]),

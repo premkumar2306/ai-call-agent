@@ -71,12 +71,12 @@ function wrangler(args, opts = {}) {
   return r.stdout;
 }
 
-async function startWorker(mockUrl) {
+async function startWorker(mockUrl, extraVars = {}) {
   rmSync(STATE, { recursive: true, force: true });
   mkdirSync(STATE, { recursive: true });
   wrangler(['d1', 'execute', 'DB', '--local', '--persist-to', STATE, '--file=./schema.sql']);
   wrangler(['d1', 'migrations', 'apply', 'DB', '--local', '--persist-to', STATE]);
-  const vars = { NODE_ENV: 'staging', PROVIDER_MOCK_URL: mockUrl, ADMIN_SECRET: ADMIN, VOICE_BARGE_IN_ON_INTERIM: '1', ...SECRETS };
+  const vars = { NODE_ENV: 'staging', PROVIDER_MOCK_URL: mockUrl, ADMIN_SECRET: ADMIN, VOICE_BARGE_IN_ON_INTERIM: '1', ...SECRETS, ...extraVars };
   const args = ['wrangler', 'dev', '--port', String(PORT), '--ip', '127.0.0.1', '--persist-to', STATE, '--test-scheduled',
     ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`])];
   const out = openSync(join(STATE, 'wrangler.log'), 'w');
@@ -1715,7 +1715,7 @@ async function whatsappProdScenario(mocks) {
 
   // Templates: create Avery's defaults on Meta, then approval arrives by webhook / sync.
   const t0 = await api('GET', '/admin/whatsapp/templates');
-  check(n, 'templates page: WABA configured, no event has an approved template yet', t0.wabaConfigured && t0.events.every(e => !e.ready) && t0.defaults.length === 7, JSON.stringify(t0.events.map(e => e.event)));
+  check(n, 'templates page: WABA configured, no event has an approved template yet', t0.wabaConfigured && t0.events.every(e => !e.ready) && t0.defaults.length === 8, JSON.stringify(t0.events.map(e => e.event)));
   const created = await api('POST', '/admin/whatsapp/templates', { event: 'reminder' });
   await api('POST', '/admin/whatsapp/templates', { event: 'missed_call' });
   const again = await api('POST', '/admin/whatsapp/templates', { event: 'reminder' });
@@ -2097,6 +2097,51 @@ async function latencyApiScenario() {
   for (const c of carriers) console.log(`    ${c}: speech_end→first_sent p50=${r.by_carrier[c].segments.speech_end_to_first_sent.p50} p90=${r.by_carrier[c].segments.speech_end_to_first_sent.p90} (${r.by_carrier[c].turns} turns)`);
 }
 
+// ── Booking confirmation with a calendar link ───────────────────────────────
+// Google keys would change the integrations and preflight checks, so this runs
+// last, on a fresh Worker that has them.
+
+const GOOGLE = { GOOGLE_CLIENT_ID: 'e2e.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'g-secret-mock', CALENDAR_TOKEN_KEY: 'cal-key-mock-0123456789abcdef' };
+
+async function calendarConfirmationScenario(mocks) {
+  const n = 'booking confirmation with calendar link';
+  console.log(`\n▶ ${n}`);
+  const B = 'in_cal', NUMBER = '+918047100096', FAMILY = 'avery_booking_calendar', from = '919812300901';
+  await setupBusiness({ key: B, name: 'Calendar Clinic', country: 'IN', phone: '+919876500004', number: NUMBER, provider: 'exotel' });
+  await api('PUT', '/admin/whatsapp-numbers', { phoneNumberId: WA.pnid, businessType: B, label: 'E2E calendar' });
+
+  const { url } = await api('POST', `/admin/calendar/${B}/google/connect`, { returnTo: 'http://localhost:5173/' });
+  const state = new URL(url).searchParams.get('state');
+  const callback = await fetch(`${BASE}/oauth/google/callback?code=mock&state=${encodeURIComponent(state)}`, { redirect: 'manual' });
+  const conn = (await api('GET', `/admin/calendar/${B}`)).connection;
+  check(n, 'Google Calendar connects', conn?.status === 'active' && conn.writeEvents, `${callback.status} ${conn?.status}`);
+
+  await api('POST', '/admin/whatsapp/templates', { event: 'confirmation_calendar' });
+  mocks.wa.templates.get(`${FAMILY}|en`).status = 'APPROVED';
+  await api('POST', '/admin/whatsapp/templates/sync');
+  await api('PUT', '/admin/whatsapp/templates/choice', { event: 'confirmation_calendar', family: FAMILY });
+  const before = await api('GET', `/admin/whatsapp/business/${B}`);
+  await api('PUT', `/admin/whatsapp/business/${B}`, { calendarConfirmation: true });
+
+  const t = Date.now();
+  await placeCall(mocks, { carrier: 'exotel', number: NUMBER, from: `0${from.slice(2)}`, lines: ["Hello, I'd like to book an appointment.", 'The first one works.'] });
+  let tpl = [];
+  for (let i = 0; i < 30 && !tpl.length; i++) { tpl = templateSends(mocks, from, t); if (!tpl.length) await sleep(200); }
+  await sleep(1500);   // anything extra would have gone by now
+  const all = sends(mocks, from, t);
+  const params = all[0]?.body.template?.components?.[0]?.parameters?.map(p => p.text) ?? [];
+  const events = mocks.log.calendarEvents.filter(e => e.at >= t);
+  const link = (() => { try { return new URL(params[4]); } catch { return null; } })();
+  const utc = v => new Date(`${v}${/(Z|[+-]\d\d:\d\d)$/.test(v) ? '' : '+05:30'}`).toISOString().replace(/[-:]|\.\d{3}/g, '');
+  const dates = events[0] ? `${utc(events[0].start.dateTime)}/${utc(events[0].end.dateTime)}` : 'no event';
+  check(n, 'off by default', before.settings.calendarConfirmation === false);
+  check(n, 'booked call creates one Google Calendar event', events.length === 1 && /Priya Sharma/.test(events[0].summary), events[0]?.summary ?? `${events.length} events`);
+  check(n, 'exactly one WhatsApp confirmation, no SMS to the caller', all.length === 1 && all[0].body.template?.name === FAMILY && mocks.log.sms.filter(m => m.at >= t && m.to === `+${from}`).length === 0,
+    `${all.length} WhatsApp: ${all[0]?.body.template?.name}`);
+  check(n, 'confirmation has clinic, service, time and a calendar link matching the event', params[0] === 'Calendar Clinic' && params[1] === 'Consultation' && !!params[2]
+    && link?.hostname === 'calendar.google.com' && link.searchParams.get('dates') === dates, params.join(' | '));
+}
+
 // ── Main ─────────────────────────────────────────────────────────────────────
 
 const mocks = await startMocks();
@@ -2140,6 +2185,12 @@ try {
   if (!only || 'whatsapp'.includes(only)) await whatsappProdScenario(mocks);
   if (!only || 'integrations'.includes(only)) await integrationsScenario(mocks);
   if (!only || 'guardrails'.includes(only)) await guardrailsScenario(mocks);
+  if (!only || 'calendar'.includes(only)) {
+    process.kill(-worker.pid, 'SIGTERM');
+    for (let i = 0; i < 50; i++) { try { await fetch(`${BASE}/health`); await sleep(200); } catch { break; } }
+    worker = await startWorker(mocks.url, GOOGLE);
+    await calendarConfirmationScenario(mocks);
+  }
   // E2E_HOLD=1: keep the Worker running on its seeded data (for screenshots) until Ctrl-C.
   if (process.env.E2E_HOLD) {
     console.log(`\nHOLDING: Worker on ${BASE} (admin key ${ADMIN}); Ctrl-C to stop`);
