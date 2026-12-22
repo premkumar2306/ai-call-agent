@@ -63,7 +63,7 @@ jobs:
           WORKER_URL: ${{ vars.WORKER_URL || 'https://mogi-platform.premkumar-2ba.workers.dev' }}
       - name: Upload transcripts
         if: always() && steps.cfg.outputs.ready == 'true'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: svt-results
           path: worker/svt/results/
