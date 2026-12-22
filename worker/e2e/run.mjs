@@ -735,7 +735,11 @@ async function bargeInScenario(mocks) {
         const waitPlaying = async () => { for (let i = 0; i < 60 && remainingMs() < 1500; i++) await sleep(50); };
         const replyAt = Date.now();
         const ttsBefore = mocks.log.tts.length;
+        const frames0 = call.audioFrames;
         await mocks.say('Tell me about your services please.');
+        // When the reply starts reaching the caller: the server's "they weren't finished" window counts from there.
+        for (let i = 0; i < 300 && call.audioFrames === frames0; i++) await sleep(10);
+        r.firstAudioAt = Date.now();
         await waitPlaying();
         r.playingBeforeNoise = remainingMs();
         // A cough: speech detected, no words → keep talking.
@@ -752,9 +756,11 @@ async function bargeInScenario(mocks) {
         r.echoTurns = mocks.log.anthropic.length - llm0;
         // The caller really interrupts.
         const c1 = call.cleared;
-        while (Date.now() - replyAt < 2600) await sleep(100);   // past CONTINUATION_MS: a real interruption, not "I wasn't finished"
-        await waitPlaying();
+        // 300 ms past the server's 2 s "they weren't finished" window, counted from the reply's first audio (counting from the
+        // caller's words left a few ms of margin), while the reply is still playing.
+        while (Date.now() - r.firstAudioAt < 2300) await sleep(20);
         const said = Date.now();
+        r.cutAt = said;
         await mocks.say('Actually I want to book an appointment.');
         for (let i = 0; i < 20 && call.cleared === c1; i++) await sleep(50);
         r.clearMs = call.clearTimes.at(c1) ? call.clearTimes[c1] - said : null;
@@ -771,7 +777,7 @@ async function bargeInScenario(mocks) {
     const tr = sql(`SELECT turns FROM transcripts WHERE call_sid = '${call.callSid}'`);
     const turns = tr[0] ? JSON.parse(tr[0].turns) : [];
     const mine = turns.filter(t => t.role === 'assistant' && /consultations/.test(t.content));
-    check(n, 'the cut-off reply is in the transcript once, not twice', mine.length === 1, `${mine.length} of ${turns.length} turns: ${mine.map(t => t.content.slice(0, 60)).join(' | ')}`);
+    check(n, 'the cut-off reply is in the transcript once, not twice', mine.length === 1, `${mine.length} of ${turns.length} turns (${turns.map(t => t.role[0]).join('')}), reply audio after ${r.firstAudioAt - r.replyStartedAt}ms, cut in ${r.cutAt - r.firstAudioAt}ms into it: ${mine.map(t => t.content.slice(0, 60)).join(' | ')}`);
     check(n, 'the cut-off reply is recorded only as far as the caller heard it', mine.length === 1 && !/ask me to find a time/.test(mine[0].content), mine[0]?.content?.slice(-80) ?? 'none');
     // What was heard at each decision is stored as numbers only (no words), so noise and backchannels can be told from interruptions later.
     const td = await api('GET', `/admin/calls/${call.callSid}/turns`).catch(() => ({ turns: [] }));
