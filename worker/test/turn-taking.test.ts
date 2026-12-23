@@ -29,6 +29,7 @@ function harness(extra: Partial<EngineOptions> = {}) {
     resume: () => { agent.playing = true; log.push(`resume@${now}`); },
     stop: (cause) => { agent.playing = false; agent.busy = false; log.push(`stop:${cause}@${now}`); },
     commit: (text) => { log.push(`commit:${text}@${now}`); },
+    finalize: () => { log.push(`finalize@${now}`); },
   };
   const engine = new TurnTakingEngine(host, { lang: 'en', now: () => now, ...extra });
   const run = (ms: number, db: number) => {
@@ -44,6 +45,8 @@ function harness(extra: Partial<EngineOptions> = {}) {
 describe('judgeTurn', () => {
   it('questions are complete, dangling words incomplete, short answers to our question complete', () => {
     expect(judgeTurn('Do you have anything on Friday?', 'en', { agentAsked: false })).toBe('complete');
+    expect(judgeTurn('When can I come in?', 'en', { agentAsked: false })).toBe('complete');
+    expect(judgeTurn('Who should I talk to?', 'en', { agentAsked: false })).toBe('complete');
     expect(judgeTurn('I want to book a cleaning for', 'en', { agentAsked: false })).toBe('incomplete');
     expect(judgeTurn('Priya Sharma.', 'en', { agentAsked: true })).toBe('complete');
     expect(judgeTurn('I need to see the doctor.', 'en', { agentAsked: false })).toBe('ambiguous');
@@ -221,5 +224,51 @@ describe('speaker lock and pause budget', () => {
     expect(pauses()).toBe(2);
     h.engine.interim('Wait, I need Tuesday instead', 0.9);
     expect(h.log.some(l => l.startsWith('stop'))).toBe(true);
+  });
+});
+
+describe('early finalize', () => {
+  it('asks the STT for its final words 250 ms after the caller goes quiet, once per utterance', () => {
+    const h = harness();
+    h.run(1000, -45);
+    h.run(600, -22);
+    h.engine.interim('When can I', 0.9);
+    h.run(600, -22);
+    h.engine.interim('When can I come in?', 0.9);
+    const quietAt = h.at();
+    h.run(600, -45);
+    const asks = h.log.filter(l => l.startsWith('finalize@'));
+    expect(asks).toHaveLength(1);
+    const at = Number(asks[0]!.split('@')[1]);
+    expect(at - quietAt).toBeGreaterThanOrEqual(250);
+    expect(at - quietAt).toBeLessThanOrEqual(500);
+    h.engine.final('When can I come in?', { signal: 'stable', at: 0, confidence: 0.9 });
+    h.run(400, -45);
+    expect(h.log.filter(l => l.startsWith('finalize@'))).toHaveLength(1);
+    expect(h.log.join(' ')).toMatch(/commit:When can I come in\?/);
+  });
+
+  it('does not ask while the caller is still talking or while the agent is playing', () => {
+    const h = harness();
+    h.run(1000, -45);
+    h.run(400, -22);
+    h.engine.interim('I would like', 0.9);
+    h.run(1500, -22);                      // still talking
+    expect(h.log.some(l => l.startsWith('finalize@'))).toBe(false);
+    Object.assign(h.agent, { busy: true, playing: true, spoken: 'Sure.' });
+    h.engine.interim('okay', 0.9);         // words over the agent: not a caller turn to finalize
+    h.run(1000, -45);
+    expect(h.log.some(l => l.startsWith('finalize@'))).toBe(false);   // the agent took the floor: nothing to finalize
+  });
+});
+
+describe('early finalize on a noisy line', () => {
+  it('does not ask when the caller is barely above the noise', () => {
+    const h = harness();
+    h.run(1000, -30);                      // loud room
+    h.run(1200, -24);                      // caller only ~6 dB above it
+    h.engine.interim('I would like to book', 0.9);
+    h.run(800, -30);
+    expect(h.log.some(l => l.startsWith('finalize@'))).toBe(false);
   });
 });

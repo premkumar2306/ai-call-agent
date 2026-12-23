@@ -62,6 +62,8 @@ export const DEFAULT_EMU: EmuParams = {
 };
 
 const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
+/** Deepgram's processing time for a Finalize (assumed; not measured). */
+const FINALIZE_MS = 80;
 const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
 const WRONG = ['the', 'a', 'and', 'to', 'it', 'that', 'in', 'is', 'you', 'on'];
 const HALLUC = ['uh', 'hey', 'the', 'yeah', 'no', 'oh', 'hi', 'hmm', 'okay'];
@@ -184,6 +186,7 @@ export abstract class Emulator {
 
 export class DeepgramEmulator extends Emulator {
   private endpointing = 0.25;
+  private flushFinalize = false;
   private open?: { start: number; toks: Token[]; lastText: string; isFinalSent: boolean; lastEnd: number; finalDueAt?: number };
   private shown = new Set<Token>();
   private utteranceEndAt = -1;
@@ -208,14 +211,18 @@ export class DeepgramEmulator extends Emulator {
   protected onClientMessage(d: unknown) {
     if (typeof d !== 'string') return;
     const m = JSON.parse(d);
-    if (m.type === 'Finalize' && this.open?.toks.length) this.finalMsg(false, true);
+    // Deepgram's Finalize flushes all audio received so far: every word already spoken is transcribed,
+    // whatever its usual reveal delay, and the final comes back after a short processing time.
+    if (m.type === 'Finalize') this.finalizeAt = this.now + FINALIZE_MS / 1000;
   }
+  private now = 0;
+  private finalizeAt = -1;
 
   /** Deepgram's VAD treats loud background speech as speech: its silence-based endpoint doesn't come. Drawn per utterance. */
   private vadBusy = false;
   private drawVadBusy() { this.vadBusy = this.sim.cfg.bed.speechy && this.r() < sigmoid((this.p.vadBusyMidDb - this.sim.cfg.snrDb) / this.p.vadBusySlopeDb); }
 
-  private text(toks: Token[]) { return toks.map(k => k.w).join(' '); }
+  private text(toks: Token[]) { return [...toks].sort((a, b) => a.start - b.start).map(k => k.w).join(' '); }   // spoken order
   private conf(toks: Token[]) { return toks.reduce((s, k) => s + k.conf, 0) / Math.max(1, toks.length); }
 
   private finalMsg(speechFinal: boolean, fromFinalize = false) {
@@ -230,7 +237,13 @@ export class DeepgramEmulator extends Emulator {
   }
 
   tick(t: number) {
+    this.now = t;
     this.decide(t);
+    if (this.finalizeAt >= 0 && t >= this.finalizeAt) {
+      this.finalizeAt = -1;
+      for (const k of this.tokens) if (!this.shown.has(k) && k.end <= t - FINALIZE_MS / 1000) k.visibleAt = Math.min(k.visibleAt, t);
+      this.flushFinalize = true;
+    }
     for (const v of this.vadStarts) if (v <= t && !this.vadSent.has(v)) {
       this.vadSent.add(v);
       if (!this.open) this.ws.emit({ type: 'SpeechStarted', timestamp: v });
@@ -248,6 +261,7 @@ export class DeepgramEmulator extends Emulator {
       this.open.lastEnd = Math.max(this.open.lastEnd, k.end);
     }
     const o = this.open;
+    if (this.flushFinalize) { this.flushFinalize = false; if (o && !o.isFinalSent && o.toks.length) { this.finalMsg(false, true); return; } }
     if (!o) return;
     if (visible.length && !o.isFinalSent) {
       const text = this.text(o.toks);

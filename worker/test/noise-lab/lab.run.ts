@@ -43,6 +43,9 @@ export const POLICIES: PolicySpec[] = [
   // Speaker lock: Deepgram speaker labels (emulated, diarErr wrong), only the main caller cuts the agent off.
   { id: 'engine-in-spk', lang: 'en-in', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en', level: 'low', patient: true, speakerLock: true }) },
   { id: 'engine-us-spk', lang: 'en', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en', speakerLock: true }) },
+  // Without the early Finalize (the engine as deployed before it), for comparison.
+  { id: 'engine-us-nofin', lang: 'en', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en', earlyFinalize: false }) },
+  { id: 'engine-in-nofin', lang: 'en-in', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en', level: 'low', patient: true, earlyFinalize: false }) },
   { id: 'today-sarvam', lang: 'hi', stt: 'sarvam', make: () => baselinePolicy({ stt: 'sarvam', level: 'low', endpointing: 'patient', lang: 'hi-en' }) },
   // Flux isn't emulated: --real --flux only.
   { id: 'today-flux', lang: 'en', stt: 'deepgram', realOnly: true, make: () => baselinePolicy({ stt: 'flux', level: 'normal', endpointing: 'normal', lang: 'en' }) },
@@ -104,8 +107,8 @@ export async function runOne(p: PolicySpec, c: Condition, scenario: ScenarioName
     audioSeconds += script.seconds;
     const outcome = score(scenario, sim, ev, script);
     if (process.env.NOISE_LAB_TRACE) Object.assign(outcome, { events: [
-      ...sim.utts.map(u => ({ t: Math.round(u.start * 1000), s: `utt ${u.label} "${u.text.slice(0, 30)}" until ${Math.round(u.vEnd * 1000)}` })),
-      ...ev.filter(e => e.kind !== 'caller_start' && e.kind !== 'caller_end').map(e => ({ t: Math.round(e.t), s: `${e.kind}${e.audible === false ? ' (silent)' : ''} ${e.label ?? ''} ${(e.text ?? '').slice(0, 40)}` })),
+      ...sim.utts.map(u => ({ t: Math.round(u.start * 1000), s: `utt ${u.label} "${u.text.slice(0, 40)}" until ${Math.round(u.vEnd * 1000)}` })),
+      ...ev.filter(e => e.kind !== 'caller_start' && e.kind !== 'caller_end').map(e => ({ t: Math.round(e.t), s: `${e.kind}${e.audible === false ? ' (silent)' : ''} ${e.label ?? ''} ${(e.text ?? '').slice(0, 50)}` })),
     ].sort((x, y) => x.t - y.t).map(x => `${x.t} ${x.s}`) });
     return { outcome, cal: calibrate(sim.tap, sim.utts, script.seconds) };
   } finally {

@@ -315,6 +315,8 @@ export type OnTranscript = (text: string, end?: EndInfo) => void;
 export interface Stt {
   sendAudio(buf: ArrayBuffer): void;
   close(): void;
+  /** Finalize the words heard so far now, rather than at the provider's own endpoint. */
+  finalize?(): void;
 }
 
 const STABLE_MS = 1000;
@@ -599,6 +601,7 @@ export async function createDeepgramSTT(
   return {
     sendAudio: (buf: ArrayBuffer) => { if (isOpen) ws.send(buf); },
     close: () => { isOpen = false; if (holdTimer) clearTimeout(holdTimer); clearStable(); try { ws.close(); } catch {} },
+    finalize: () => { if (isOpen && !finalized && lastText) { clearStable(); ws.send(JSON.stringify({ type: 'Finalize' })); } },
   };
 }
 

@@ -16,7 +16,7 @@ it.skipIf(!hasEspeak() || !process.env.NOISE_LAB_TRACE)('trace', async () => {
   for (const bed of beds) for (const snr of [10, 5, 0]) for (const s of scen) for (let k = 0; k < Number(process.env.TRACE_TRIALS ?? 6); k++) {
     const c = { bed, snr, trials: 1 } as Condition;
     const { outcome } = await runOne(p, c, s as never, k, 1);
-    if (outcome.falseInterrupts) {
+    if (process.env.TRACE_ALL_FAILS ? !outcome.pass : outcome.falseInterrupts) {
       const ev = (outcome as any).events ?? [];
       const why = (outcome as any).why ?? '';
       counts[`${bed}/${s}`] = (counts[`${bed}/${s}`] ?? 0) + 1;

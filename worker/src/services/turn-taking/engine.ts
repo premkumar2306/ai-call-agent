@@ -23,17 +23,20 @@ export interface EngineHost {
   resume(): void;                // carry on from the last word boundary
   stop(cause: string, heard?: string): void;   // drop the reply for good
   commit(text: string, end?: EndInfo): void;   // the caller's turn is complete
+  finalize?(): void;             // ask the STT for its final words now (the caller went quiet)
 }
 
 export interface EngineOptions {
   lang: VoiceLanguage; level?: InterruptionLevel; patient?: boolean; now: () => number;
+  /** Ask the STT for its final words once the caller has been quiet EARLY_FINALIZE_MS (default on). */
+  earlyFinalize?: boolean;
   /** Speaker labels (diarization): only the main caller (the speaker of the first turn) can cut the agent off.
    *  Anyone may still take a turn while the agent is quiet, so two people booking together both work. */
   speakerLock?: boolean;
 }
 
 /** Per-turn numbers for the timeline (never words). */
-export interface EngineTurnStats { pauses: number; resumes: number; confirms: number; yieldMs?: number; snrDb?: number; noiseDb?: number; /** Words ignored as another speaker's (speakerLock). */ otherSpeaker?: number }
+export interface EngineTurnStats { pauses: number; resumes: number; confirms: number; yieldMs?: number; snrDb?: number; noiseDb?: number; /** Early finalize requests (caller went quiet with words in progress). */ finalizes?: number; /** Words ignored as another speaker's (speakerLock). */ otherSpeaker?: number }
 
 export type Verdict = 'complete' | 'ambiguous' | 'incomplete';
 export const HOLD_MS: Record<Verdict, number> = { complete: 150, ambiguous: 450, incomplete: 1200 };
@@ -55,6 +58,11 @@ const REFRACTORY_MS = 400;     // no new pause this soon after a resume
 const WORD_ONLY_VOICED_MS = 350;
 const ECHO_TAIL_MS = 1500;
 const NOISY_EXTRA_MS = 300, PATIENT_EXTRA_MS = 200, MAX_EXTENSION_MS = 1500;
+/** Quiet after the caller's words before the STT is asked to finalize them, instead of waiting for its own
+ *  endpoint (which arrives 0.15-0.65 s after speech on real calls). The engine still judges the turn. */
+export const EARLY_FINALIZE_MS = 250;
+/** ...only on a line this clean (caller voice above the noise, dB): in loud rooms the gaps between words look like silence. */
+export const EARLY_FINALIZE_MIN_SNR_DB = 15;
 const FINAL_WAIT_MS = 1300;    // an interim's final can come this late (Deepgram UtteranceEnd 1 s)
 const MAX_QUIET_WAIT_MS = 1500; // however unfinished it looked: answer once the caller has been quiet this long
 const UNSURE_CONF = 0.6;       // a final below this needs caller voice on the line to count
@@ -68,9 +76,10 @@ const join = (a: string, b: string) => [a, b].filter(Boolean).join(' ');
 export function judgeTurn(text: string, lang: VoiceLanguage, ctx: { agentAsked: boolean; askedMany?: boolean; signal?: string }): Verdict {
   const t = text.trim();
   if (!t) return 'incomplete';
+  // A question is finished even when it ends on "in", "for" or "to" ("When can I come in?", "Who should I talk to?").
+  if (/[?？]["')]?$/.test(t) || ctx.signal?.startsWith('flux_')) return 'complete';
   // A dangling word or "…" (English without closing punctuation too, unless it ends on a number).
   if (looksIncomplete(t, lang) && !(lang === 'en' && /\d$/.test(t))) return 'incomplete';
-  if (/[?？]["')]?$/.test(t) || ctx.signal?.startsWith('flux_')) return 'complete';
   // A short answer to what we just asked ("Priya Sharma.", "Yes."), unless we asked for two things at once.
   if (ctx.agentAsked && !ctx.askedMany && t.split(/\s+/).length <= 6) return 'complete';
   return 'ambiguous';
@@ -145,6 +154,9 @@ export class TurnTakingEngine {
   private holdUntil = 0;
   private holdStartedAt = 0;
   private openInterimAt = -1e9;   // an interim arrived during a hold: its final is coming
+  /** The caller's words in progress (an interim with no final yet), and whether finalize was asked for them. */
+  private interimAt = -1e9;
+  private finalizeAsked = true;
   private stats: EngineTurnStats = { pauses: 0, resumes: 0, confirms: 0 };
 
   constructor(private host: EngineHost, private opts: EngineOptions) {}
@@ -194,6 +206,7 @@ export class TurnTakingEngine {
     if (!callerTurn || (!this.quiet.ready && !this.playing.ready)) (this.host.agentPlaying() ? this.playing : this.quiet).push(avg);
     else if (h.ready && avg > noise + VOICE_DB) this.callerSamples.push(clean);
     this.interruptionTick(now, avg, h);
+    this.finalizeTick(now);
     this.holdTick(now);
   }
 
@@ -280,6 +293,7 @@ export class TurnTakingEngine {
     const now = this.opts.now();
     // Someone else talking while the agent speaks or is paused: like noise, it can't take the floor.
     if (this.otherSpeaker(speaker) && (this.paused || this.host.agentBusy())) { this.stats.otherSpeaker = (this.stats.otherSpeaker ?? 0) + 1; return; }
+    if (!this.host.agentPlaying()) { this.interimAt = now; this.finalizeAsked = false; }
     if (this.pending && (conf === undefined || conf >= 0.5) && !this.isEcho(text) && !isBackchannelLow(text, this.opts.lang)) this.openInterimAt = now;
     if (this.paused) {
       this.paused.lastWordsAt = now;
@@ -294,6 +308,7 @@ export class TurnTakingEngine {
     const now = this.opts.now();
     const t = text.trim();
     this.openInterimAt = -1e9;
+    this.finalizeAsked = true;
     if (!t || this.isEcho(t)) return;
     const conf = end?.confidence;
     // Unsure words with no caller voice on the line: background speech or noise.
@@ -317,6 +332,19 @@ export class TurnTakingEngine {
     const noisy = (this.snrDb ?? 99) < 12;
     this.holdStartedAt = now;
     this.holdUntil = now + HOLD_MS[verdict] + (verdict === 'complete' ? 0 : (noisy ? NOISY_EXTRA_MS : 0) + (this.opts.patient ? PATIENT_EXTRA_MS : 0));
+  }
+
+  private finalizeTick(now: number) {
+    if (this.finalizeAsked || this.opts.earlyFinalize === false || !this.host.finalize) return;
+    // Quiet since the words: the caller's level voice stopped at least EARLY_FINALIZE_MS ago (a noisy line keeps it busy).
+    if (now - this.interimAt > 3000 || now - this.lastNearVoiceAt < EARLY_FINALIZE_MS || this.host.agentPlaying()) return;
+    // Line quality: the learned caller level, or this utterance's voice (first turn), above the noise.
+    const xs = [...this.callerSamples].sort((a, b) => a - b);
+    const snr = this.snrDb ?? (xs.length >= 10 ? xs[Math.floor(xs.length * 0.75)]! - this.noiseDb : undefined);
+    if (snr === undefined || snr < EARLY_FINALIZE_MIN_SNR_DB) return;
+    this.finalizeAsked = true;
+    this.stats.finalizes = (this.stats.finalizes ?? 0) + 1;
+    this.host.finalize();
   }
 
   private holdTick(now: number) {
