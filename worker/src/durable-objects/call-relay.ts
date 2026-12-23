@@ -485,7 +485,8 @@ export class CallRelay extends DurableObject<Env> {
     p.replay.forEach((r, i) => {
       const from = i === 0 ? wordBoundaryMs(mulawLevels(r.bytes), p.offsetMs) * 8 : 0;
       const rest = r.bytes.subarray(from);
-      if (i === 0) this.playHead = { chunk: r.chunk, at: Date.now() };
+      // As if it had played from its start: a second pause measures from there, not from this resume.
+      if (i === 0) this.playHead = { chunk: r.chunk, at: Date.now() - from / 8 };
       if (rest.length) this.sendToCarrier(this.telephony.audio(rest));
       if (r.mark) {
         const name = `m${++this.markSeq}`;
