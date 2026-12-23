@@ -148,6 +148,7 @@ function stagesOf(r: TimelineTurn): (Record<StageKey, number> & { total: number 
 
 const sec = (ms: number) => `${(ms / 1000).toFixed(2)}s`;
 const median = (v: number[]) => { const a = [...v].sort((x, y) => x - y); return a.length ? a[Math.floor((a.length - 1) / 2)] : 0; };
+const p90 = (v: number[]) => { const a = [...v].sort((x, y) => x - y); return a.length ? a[Math.min(a.length - 1, Math.ceil(a.length * 0.9) - 1)] : 0; };
 
 // Per-turn timeline from GET /admin/calls/:callSid/turns (operator key). Each reply is one bar split into
 // where the time went; tap a turn for the exact numbers. Only calls made after timelines shipped have rows.
@@ -187,7 +188,8 @@ function TurnTimeline({ base, auth, callSid, texts }: { base: string; auth: Reco
       <p className="small muted">{first.provider} · speech {first.stt_provider} · voice {first.tts_provider} · {first.llm_model}</p>
       {replied.length > 0 && slowest && (
         <div className="tl-sum">
-          <div><span className="tl-num">{sec(median(replied.map(x => x.st.total)))}</span><span className="small muted">typical reply</span></div>
+          <div><span className="tl-num">{sec(median(replied.map(x => x.st.total)))}</span><span className="small muted">caller stops → first audio, typical</span></div>
+          <div><span className="tl-num">{sec(p90(replied.map(x => x.st.total)))}</span><span className="small muted">slowest 10% of replies</span></div>
           <div><span className={`tl-num ${slowest.st.total > 1500 ? 'bad' : ''}`}>{sec(slowest.st.total)}</span><span className="small muted">slowest, turn {slowest.r.turn_n}</span></div>
           <div><span className="tl-num">{biggest.label}</span><span className="small muted">biggest share, {sec(avg(biggest.key))} avg</span></div>
         </div>
