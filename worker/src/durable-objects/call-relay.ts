@@ -446,6 +446,8 @@ export class CallRelay extends DurableObject<Env> {
       stop: (cause, heard) => this.bargeIn(cause, heard),
       commit: (text, end) => this.startCallerTurn(text, end),
       finalize: () => this.stt?.finalize?.(),
+      tentative: (text, end) => this.startSpec(text, end),
+      tentativeCancel: () => this.discardSpec('caller continued'),
     }, {
       lang: this.voice.language,
       earlyFinalize: this.env.ENGINE_EARLY_FINALIZE !== '0',
@@ -896,7 +898,7 @@ export class CallRelay extends DurableObject<Env> {
   // nothing, record nothing, run no tool; when the hold releases with the same words the reply is adopted (its
   // audio is already buffered), otherwise it is aborted and dropped. Only while the assistant is idle.
   private startSpec(text: string, end?: EndInfo) {
-    if (!this.speculative || this.engine || !this.session || !this.twWs || this.endCallWhenDone) return;
+    if (!this.speculative || !this.session || !this.twWs || this.endCallWhenDone) return;
     this.discardSpec('replaced');
     if (this.agentActive || this.looksLikeEcho(text) || isDiscourseOnly(text, this.voice.language)) return;
     let resolve!: (ok: boolean) => void;
@@ -947,6 +949,8 @@ export class CallRelay extends DurableObject<Env> {
 
   // The caller's turn is complete: answer it (after any running turn settles).
   private startCallerTurn(text: string, end?: EndInfo, finalAt = performance.now()) {
+    // Engine: the hold ended on the words a reply is already running on (speculative start): play it.
+    if (this.spec) { if (this.spec.text === text) { this.adoptSpec(end, finalAt); return; } this.discardSpec('different text'); }
     if (!this.session || !this.twWs || this.endCallWhenDone) return;
     const gen = ++this.transcriptGen;
     const receivedAt = Date.now();
