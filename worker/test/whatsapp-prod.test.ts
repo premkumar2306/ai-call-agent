@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_TEMPLATES, VARIANTS, fillTemplate, paramCount, validateTemplateBody, variantName } from '../src/services/whatsapp-templates';
-import { followUpReason, formatWhen, wallClock } from '../src/services/whatsapp-outbound';
+import { everyCallWhatsapp, followUpReason, formatWhen, wallClock } from '../src/services/whatsapp-outbound';
 import { isOptIn, isOptOut } from '../src/routes/whatsapp';
 
 describe('default templates', () => {
@@ -61,5 +61,22 @@ describe('opt-out / opt-in keywords (English, Hindi, Hinglish)', () => {
   it('opt-in', () => {
     for (const t of ['START', 'start.', 'शुरू करो', 'shuru']) expect(isOptIn(t), t).toBe(true);
     expect(isOptIn('start my booking')).toBe(false);
+  });
+});
+
+describe('everyCallWhatsapp', () => {
+  const base = { businessType: 'b', callSid: 'CA1', callerPhone: '+919800000000', phoneHash: 'h', startedAtSec: 1000, alreadySent: false };
+  const envWith = (on: number, booked = false) => ({
+    DB: { prepare: (q: string) => ({ bind: () => ({ first: async () => (q.includes('wa_business_settings') ? { reminders: 0, missed_call_followup: 0, every_call_whatsapp: on } : booked ? { 1: 1 } : null) }) }) },
+    CACHE: { get: async () => null, put: async () => {} },
+  }) as any;
+  it('is off by default', async () => {
+    expect(await everyCallWhatsapp(envWith(0), base)).toBe('off');
+  });
+  it('skips unknown and synthetic callers, and calls that already got a message or a booking', async () => {
+    expect(await everyCallWhatsapp(envWith(1), { ...base, callerPhone: null })).toBe('not_needed');
+    expect(await everyCallWhatsapp(envWith(1), { ...base, phoneHash: 'synthetic-x' })).toBe('not_needed');
+    expect(await everyCallWhatsapp(envWith(1), { ...base, alreadySent: true })).toBe('not_needed');
+    expect(await everyCallWhatsapp(envWith(1, true), base)).toBe('not_needed');
   });
 });

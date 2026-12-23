@@ -10,14 +10,15 @@ import { Badge, Card, Notice, Status } from '../components/ui';
 interface Data {
   connected: boolean;
   number: { displayPhoneNumber: string | null; verifiedName: string | null; qualityRating: string | null } | null;
-  settings: { reminders: boolean; missedCallFollowup: boolean };
+  settings: { reminders: boolean; missedCallFollowup: boolean; everyCallWhatsapp: boolean };
   ready: Record<string, boolean>;
-  previews: Record<'confirmation' | 'reminder' | 'cancellation' | 'missed_call', string>;
+  previews: Record<'confirmation' | 'reminder' | 'cancellation' | 'missed_call' | 'call_followup', string>;
 }
 
 const PREVIEWS: { key: keyof Data['previews']; label: string }[] = [
   { key: 'reminder', label: 'Reminder, a day before' },
   { key: 'missed_call', label: 'After a missed call' },
+  { key: 'call_followup', label: 'After every call' },
   { key: 'confirmation', label: 'Booking confirmed' },
   { key: 'cancellation', label: 'Booking cancelled' },
 ];
@@ -82,7 +83,17 @@ export default function WhatsAppSettings({ base, auth, sector, name }: { base: s
             </span>
           </span>
         </label>
-        {!data.connected && (data.settings.reminders || data.settings.missedCallFollowup) && (
+        <label className="switch-row">
+          <input type="checkbox" checked={data.settings.everyCallWhatsapp} disabled={busy} onChange={e => save({ everyCallWhatsapp: e.target.checked })} />
+          <span className="what">
+            <span className="strong">WhatsApp after every call</span>
+            <span className="muted small">
+              Every caller gets one WhatsApp message after the call (a booking sends its confirmation instead). At most once a day per caller.
+              {data.ready.call_followup ? '' : ' Starts once the Avery team has this message approved by Meta.'}
+            </span>
+          </span>
+        </label>
+        {!data.connected && (data.settings.reminders || data.settings.missedCallFollowup || data.settings.everyCallWhatsapp) && (
           <p className="muted small">No WhatsApp number yet: reminders go by SMS where available, and follow-ups wait for a number.</p>
         )}
         <p className="muted small">Meta's rules: only message people who expect it. Tell callers they may get a WhatsApp message about their booking, for example in your call greeting or privacy notice.</p>

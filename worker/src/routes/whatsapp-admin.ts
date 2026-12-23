@@ -107,9 +107,10 @@ whatsappAdminRouter.put('/business/:businessType', withBusinessAccess('owner'), 
   const key = c.req.param('businessType') ?? '';
   if (!(await getSector(c.env, key))) return c.json({ success: false, error: 'Not found' }, 404);
   const body = await c.req.json().catch(() => null);
-  const patch: { reminders?: boolean; missedCallFollowup?: boolean } = {};
+  const patch: { reminders?: boolean; missedCallFollowup?: boolean; everyCallWhatsapp?: boolean } = {};
   if (typeof body?.reminders === 'boolean') patch.reminders = body.reminders;
   if (typeof body?.missedCallFollowup === 'boolean') patch.missedCallFollowup = body.missedCallFollowup;
-  if (!Object.keys(patch).length) return c.json({ success: false, error: 'Send reminders and/or missedCallFollowup (true or false)' }, 400);
+  if (typeof body?.everyCallWhatsapp === 'boolean') patch.everyCallWhatsapp = body.everyCallWhatsapp;
+  if (!Object.keys(patch).length) return c.json({ success: false, error: 'Send reminders, missedCallFollowup and/or everyCallWhatsapp (true or false)' }, 400);
   return c.json({ success: true, data: await setBusinessSettings(c.env, key, patch) });
 });
