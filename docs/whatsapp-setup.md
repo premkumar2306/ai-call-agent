@@ -2,6 +2,9 @@
 
 Avery can answer your WhatsApp number the way it answers calls: it replies to questions,
 books appointments, understands voice notes and replies in Hindi if your business uses Hindi.
+The admin app walks you through the same steps, with progress and copy buttons, under
+**Operator → WhatsApp → Set up WhatsApp**. This guide has the detail and the troubleshooting.
+
 This guide takes about an hour of your time, plus a few days of waiting for Meta to verify
 your business.
 

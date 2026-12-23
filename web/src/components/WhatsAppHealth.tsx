@@ -18,6 +18,7 @@ interface Health { numbers: NumberHealth[]; templates: TemplateSummary[]; webhoo
 
 export const EVENT_LABEL: Record<string, string> = {
   confirmation: 'Booking confirmation', reminder: 'Reminder (24 h before)', cancellation: 'Cancellation', missed_call: 'Missed call',
+  confirmation_calendar: 'Booking confirmation with calendar link',
 };
 const QUALITY: Record<string, ['success' | 'warning' | 'danger' | undefined, string]> = {
   GREEN: ['success', 'High'], YELLOW: ['warning', 'Medium'], RED: ['danger', 'Low'], UNKNOWN: [undefined, 'Unknown'],

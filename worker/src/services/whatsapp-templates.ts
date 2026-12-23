@@ -1,4 +1,4 @@
-// WhatsApp message templates: Avery's four utility templates in English,
+// WhatsApp message templates: Avery's utility templates in English,
 // Hindi and Hinglish, created and synced through the Graph API
 // (/{WABA_ID}/message_templates), and the operator's choice of which
 // template family each event uses.
@@ -18,7 +18,7 @@ import type { Env } from '../types';
 import { TEMPLATE_BODIES as INDIC_BODIES } from './indic-languages';
 import { graphFetch, type ReplyLanguage } from './whatsapp-api';
 
-export const EVENTS = ['confirmation', 'reminder', 'cancellation', 'missed_call', 'recall', 'no_show', 'review_request'] as const;
+export const EVENTS = ['confirmation', 'reminder', 'cancellation', 'missed_call', 'recall', 'no_show', 'review_request', 'call_followup', 'confirmation_calendar'] as const;
 export type WaEvent = typeof EVENTS[number];
 export const VARIANTS: ReplyLanguage[] = ['en', 'hi', 'hi-en', 'kn', 'te', 'ta'];
 
@@ -77,6 +77,17 @@ const BASE_TEMPLATES: BaseDef[] = [
       'hi-en': 'Sorry, {{1}} par aapki call poori nahi ho paayi. Is message ka reply karein, hum yahin WhatsApp par help karenge: booking, reschedule ya koi sawaal. Messages band karne ke liye STOP likhein.',
     },
   },
+  // Booking confirmation with address and calendar link (per business, off by default).
+  // {{4}} address; {{5}} Google Calendar link.
+  {
+    event: 'confirmation_calendar', family: 'avery_booking_calendar',
+    example: ['Sharma Dental Clinic', 'Dental check-up', 'Mon, 18 Nov, 10:30 am', '12 MG Road, Bengaluru', 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=Dental+check-up&dates=20261118T050000Z%2F20261118T053000Z'],
+    body: {
+      en: 'Hello from {{1}}. Your {{2}} is confirmed for {{3}}.\nAddress: {{4}}\nAdd it to your calendar: {{5}}\nReply here if you need to change it. Reply STOP to opt out.',
+      hi: 'नमस्ते, {{1}} की ओर से। आपका {{2}} {{3}} के लिए पक्का है।\nपता: {{4}}\nअपने कैलेंडर में जोड़ें: {{5}}\nबदलाव के लिए यहीं जवाब दें। मैसेज बंद करने के लिए STOP लिखें।',
+      'hi-en': 'Namaste, {{1}} se. Aapka {{2}} {{3}} ke liye confirm hai.\nAddress: {{4}}\nApne calendar mein add karein: {{5}}\nChange karna ho toh yahin reply karein. Messages band karne ke liye STOP likhein.',
+    },
+  },
   // Launch 4 (clinic features; each off until the business turns it on).
   // Hindi and Hinglish wording needs a native speaker's review (docs/translations-review.md).
   {
@@ -107,6 +118,16 @@ const BASE_TEMPLATES: BaseDef[] = [
     },
   },
 ];
+
+BASE_TEMPLATES.push({
+  event: 'call_followup', family: 'avery_call_followup',
+  example: ['Sharma Dental Clinic'],
+  body: {
+    en: 'Thank you for calling {{1}}. You can reply here on WhatsApp to book, reschedule or ask us anything. Reply STOP to opt out.',
+    hi: 'नमस्ते, {{1}} को कॉल करने के लिए धन्यवाद। बुकिंग, समय बदलने या कोई भी सवाल के लिए यहीं WhatsApp पर जवाब दें। मैसेज बंद करने के लिए STOP लिखें।',
+    'hi-en': 'Namaste, {{1}} ko call karne ke liye thank you. Booking, reschedule ya koi bhi sawaal ke liye yahin WhatsApp par reply karein. Messages band karne ke liye STOP likhein.',
+  },
+});
 
 // Kannada, Telugu and Tamil bodies (launch 5) come from indic-languages.ts.
 export const DEFAULT_TEMPLATES: TemplateDef[] = BASE_TEMPLATES.map(t => ({ ...t, body: { ...t.body, ...INDIC_BODIES[t.event] } }));

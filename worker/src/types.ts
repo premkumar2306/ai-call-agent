@@ -158,6 +158,8 @@ export interface Env {
   SARVAM_API_KEY?: string;
   ENGINE_EARLY_FINALIZE?: string;    // '0' turns off the engine's early Finalize to the STT
   SARVAM_STT_MODEL?: string;         // default saaras:v3
+  SARVAM_RT_STT_MODEL?: string;      // realtime socket (turn-taking engine): default saaras:v4
+  SARVAM_RT_SILENCE_MS?: string;     // realtime socket: silence that ends an utterance, default 300
   SARVAM_TTS_MODEL?: string;         // default bulbul:v3
   SARVAM_TTS_SPEAKER?: string;       // default speaker when a business sets no voice_id
   SARVAM_TTS_PACE?: string;          // Bulbul speaking pace, default 0.8 (see SARVAM_DEFAULT_PACE)

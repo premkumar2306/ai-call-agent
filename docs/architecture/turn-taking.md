@@ -52,12 +52,33 @@ Pre-fit emulator (see "Calibration" for the fitted lab and the real run). Hospit
 | runs with overlap > 500 ms (0) | 83% | 8% |
 
 At 10 and 20 dB the engine yields within 300 ms in 100% of runs. At 0 dB (reported, not gated) the onset fails and the word path yields in about 1 s. Remaining gaps:
-1. Hospital bursts put the noise tail above the caller, so the onset is blind in about 17% of runs. A speech-likeness veto is next.
+1. The onset misses in about 17% of hospital runs. A speech-likeness check did not fix it (see below).
 2. A person beside the caller (−6 dB) cuts in 12.5% of runs at 5 dB, 50% at 10 dB. After noise they are only about 3 dB below the caller, near the floor for level-based separation.
-3. Sarvam (no interims): false interruptions 10% (today 34%), but yields are slow. Keep Sarvam businesses on legacy.
+3. Sarvam's older socket (no interims): false interruptions 10% (today 34%), but yields are slow. Engine calls on Sarvam now use its realtime socket (`stt-sarvam-realtime.ts`, saaras:v4: partial words, word times, 8 kHz µ-law as it arrives), which feeds the engine like Deepgram. Sarvam businesses stay on legacy by default (`STT_STREAMING` in `voice-language.ts`) until real calls validate it; a business can switch to the engine.
 4. US settings: 9.4% false interruptions. US businesses stay on legacy.
 
 CI runs the fast subset with regression floors (`noise:lab -- --gate`, about 1 min).
+
+### Speech-likeness detectors: tried, rejected (Dec 2026)
+
+Each fed only the engine's detector (never the STT): a speech-like decision per 20 ms frame kept loud non-speech out of the noise history (until it lasted 2 s) and vetoed onsets unless 30% of the last 200 ms was speech-like. Lab at 5 dB, emulator 0.5/1/2× (hospital 24 trials, other beds 12). Cells are false interruptions % / yield ≤ 300 ms %:
+
+| bed | engine today | A spectral | B WebRTC VAD | C RNNoise |
+|---|---|---|---|---|
+| hospital | 2.6–4.7 / 79–83 | 3.9–4.7 / 79–83 | identical to today | identical to today |
+| clatter | 22–36 / 100 | 25–42 / 100 | 22–36 / 100 | 22–39 / 100 |
+| beeps | 42–47 / 58–67 | 44–50 / 58–67 | 39–50 / 58–67 | 39–50 / 67 |
+| cry | 36–53 / 25 | 39–61 / 25 | 36–53 / 25 | 36–53 / 25 |
+| street | 36 / 67–75 | 36 / 50–58 | 33 / 58–67 | 39 / 58–67 |
+
+CPU per 20 ms frame (Node): A 0.012 ms mean (p99 0.038), B 0.003 (0.005), C 0.81 (0.91, over the 0.5 ms budget; also needs a 6× resample).
+
+Why none was adopted:
+- Every hospital false interruption is speech (backchannel 4%, side talk 12.5%, booking phantom words 2%; noise-only 0%), which a speech/non-speech check cannot reject. Hospital yield stayed at 79–83% with every detector, so the misses are not caused by non-speech bursts in the tail as assumed.
+- A: worse everywhere (the veto delays or drops some real onsets; keeping bursts out of the history lowers the floor so more side talk passes).
+- B: WebRTC VAD calls beeps and white noise speech (50/50 frames on a synthetic 1 kHz beep), so it barely changes decisions; differences are within trial noise (±8 points at 12 trials).
+- C: separates the synthetic signals but shows no gain beyond trial noise and costs 0.8 ms/frame.
+Code is in the history (commit 7cdb53c) if a later idea needs it. `GATE` is unchanged.
 
 ## Calibration (emulator fitted to real Deepgram, 2026-12)
 
@@ -94,10 +115,14 @@ CI gate (`--gate`, engine-in) re-baselined on the fitted emulator: false interru
 
 ## Next
 
-1. A speech-likeness veto and noise suppression for the detector (WebRTC VAD / RNNoise WASM, or a dependency-free spectral check), adopted only if the lab shows a gain within the per-frame CPU budget.
+1. Find why the onset misses ~17% of hospital interrupts: trace the missed runs (`NOISE_LAB_TRACE`) before adding another detector. The remaining false interruptions are speech (side talk, backchannels, phantom words), so the next lever is caller-voice separation (level, pitch or speaker match), not speech/non-speech.
 2. Degradation: on a very noisy line, ask once to move somewhere quieter, slow down, read back the date, time and name, and offer WhatsApp confirmation.
 3. Field check: the noisy-room calls on jas_dental before and after the switch (`docs/noisy-room-test.md`), then read `call_turn_metrics`; delete the legacy path once every business has moved.
 4. Score booking and pause on meaning rather than exact words, and record is_final timing in the calibration, so the real run can check them.
+
+## Adding a speech provider
+
+Every STT adapter must stream the same way, so the engine works on any provider: live partial words through `onInterim` while the caller talks, the final words with the end of speech through `onTranscript`, and speech starts through `onSpeechStart`. Audio goes out frame by frame as the carrier sends it. Declare the provider in `STT_STREAMING` (`services/voice-language.ts`): `engineByDefault` starts at false and moves to true once real calls on it look right. `test/sarvam-realtime.test.ts` fails if a provider in `STT_PROVIDERS` has no entry.
 
 ## Early finalize (2026-12)
 

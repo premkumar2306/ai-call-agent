@@ -56,7 +56,9 @@ export interface SttOptions {
   /** Any recognised caller speech (every interim) — e.g. to reset a silence timer mid-sentence. */
   onActivity?: () => void;
   /** Every interim: the utterance so far and its confidence (the turn-taking engine decides on it). */
-  onInterim?: (text: string, confidence?: number) => void;
+  onInterim?: (text: string, confidence?: number, speaker?: number) => void;
+  /** Ask for speaker labels (Deepgram `diarize`): each utterance reports the speaker of most of its words. */
+  diarize?: boolean;
   /** Deepgram model. Default 'nova-3'. */
   model?: string;
   /** 'en' (default); set 'multi' for multilingual. */
@@ -96,8 +98,19 @@ export interface SttOptions {
   debug?: boolean;
 }
 
-function dgUrl(model: string, language: string, endpointingMs: number): string {
+/** The speaker of most of these words (Deepgram diarization), if they carry speaker labels. */
+export function dominantSpeaker(words: unknown): number | undefined {
+  if (!Array.isArray(words)) return undefined;
+  const n = new Map<number, number>();
+  for (const w of words) if (typeof w?.speaker === 'number') n.set(w.speaker, (n.get(w.speaker) ?? 0) + 1);
+  let best: number | undefined, most = 0;
+  for (const [s, c] of n) if (c > most) { best = s; most = c; }
+  return best;
+}
+
+function dgUrl(model: string, language: string, endpointingMs: number, diarize = false): string {
   return 'https://api.deepgram.com/v1/listen?' + new URLSearchParams({
+    ...(diarize ? { diarize: 'true' } : {}),
     model, language,
     encoding: 'mulaw', sample_rate: '8000', channels: '1',
     endpointing: String(endpointingMs), interim_results: 'true', utterance_end_ms: '1000',
@@ -296,7 +309,7 @@ export function fixPhoneNumbers(text: string): string {
 /** Which STT signal ended the caller's speech, and when it arrived (performance.now()). For the per-turn latency timeline. */
 /** `confidence` (0–1) and `speechMs` (voiced audio in the utterance) are set when the provider knows them. */
 /** `holdMs`: how long the adapter held the finished transcript before releasing it (0 = none; absent = not measured). */
-export interface EndInfo { signal: string; at: number; confidence?: number; speechMs?: number; holdMs?: number }
+export interface EndInfo { signal: string; at: number; confidence?: number; speechMs?: number; holdMs?: number; /** Diarized speaker of most of the words, when the STT labels speakers. */ speaker?: number }
 export type OnTranscript = (text: string, end?: EndInfo) => void;
 
 export interface Stt {
@@ -320,7 +333,7 @@ export async function createDeepgramSTT(
   } = opts;
   if (!apiKey) throw new Error('Missing DEEPGRAM_API_KEY');
 
-  const resp = await fetch(dgUrl(model, language, endpointingMs), {
+  const resp = await fetch(dgUrl(model, language, endpointingMs, opts.diarize), {
     headers: { Upgrade: 'websocket', Authorization: `Token ${apiKey}` },
   });
   const ws = resp.webSocket;
@@ -396,6 +409,9 @@ export async function createDeepgramSTT(
   // A fragment waiting for the rest of its sentence (see looksIncomplete).
   let held = '';
   let endInfo: EndInfo | undefined;
+  // Speaker labels of this utterance's final words (diarize), and of the latest interim.
+  const finalSpeakers: unknown[] = [];
+  let interimSpeaker: number | undefined;
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let tentative = false;
   let holdStartedAt = 0;
@@ -425,9 +441,14 @@ export async function createDeepgramSTT(
       utteranceStart = 0;
       speechFrom = -1;
       announced.clear();
+      finalSpeakers.length = 0;
+      interimSpeaker = undefined;
       return;
     }
-    endInfo = { signal: reason, at: performance.now(), confidence, ...(speechFrom >= 0 ? { speechMs: Math.max(0, (lastEnd - speechFrom) * 1000) } : {}) };
+    const speaker = dominantSpeaker(finalSpeakers) ?? interimSpeaker;
+    finalSpeakers.length = 0;
+    interimSpeaker = undefined;
+    endInfo = { signal: reason, at: performance.now(), confidence, ...(speechFrom >= 0 ? { speechMs: Math.max(0, (lastEnd - speechFrom) * 1000) } : {}), ...(speaker !== undefined ? { speaker } : {}) };
     speechFrom = -1;
     const ms = utteranceStart ? Date.now() - utteranceStart : -1;
     console.log(`[dg stt] ⏱ transcript-finalized (${reason}): ${ms}ms — "${text}"`);
@@ -504,7 +525,8 @@ export async function createDeepgramSTT(
             lastText = [...segments, text].join(' ');
             lastConfidence = confidence;
             finalized = false;
-            opts.onInterim?.(lastText, confidence);
+            interimSpeaker = dominantSpeaker(msg.channel?.alternatives?.[0]?.words) ?? interimSpeaker;
+            opts.onInterim?.(lastText, confidence, interimSpeaker);
             if (text !== lastInterim) {
               lastInterim = text;
               clearStable();
@@ -537,6 +559,7 @@ export async function createDeepgramSTT(
             // arrives) — it would be spoken twice.
             const stale = typeof msg.start === 'number' && msg.start < finalizedUntil - 0.01;
             if (!msg.speech_final && !stale) segments.push(text);
+            if (!stale) for (const w of msg.channel?.alternatives?.[0]?.words ?? []) finalSpeakers.push(w);
             lastText = [...segments, ...(msg.speech_final ? [text] : [])].join(' ');
             lastConfidence = confidence;
           }

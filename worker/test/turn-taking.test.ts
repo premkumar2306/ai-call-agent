@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { encodeMulaw } from '../src/durable-objects/audio';
-import { TurnTakingEngine, judgeTurn, wordBoundaryMs, type EngineHost } from '../src/services/turn-taking/engine';
+import { TurnTakingEngine, judgeTurn, wordBoundaryMs, type EngineHost, type EngineOptions } from '../src/services/turn-taking/engine';
+import { dominantSpeaker } from '../src/durable-objects/stt-deepgram';
 
 // A deterministic 20 ms frame of noise-like audio at `db` dBFS.
 let seed = 1;
@@ -12,7 +13,7 @@ function frame(db: number): Uint8Array {
   return encodeMulaw(pcm);
 }
 
-function harness() {
+function harness(extra: Partial<EngineOptions> = {}) {
   let now = 0;
   const log: string[] = [];
   const agent = { busy: false, playing: false, playedMs: 0, spoken: '', asked: false, many: false };
@@ -29,8 +30,10 @@ function harness() {
     stop: (cause) => { agent.playing = false; agent.busy = false; log.push(`stop:${cause}@${now}`); },
     commit: (text) => { log.push(`commit:${text}@${now}`); },
     finalize: () => { log.push(`finalize@${now}`); },
+    tentative: (text) => { log.push(`tentative:${text}@${now}`); },
+    tentativeCancel: () => { log.push(`cancel@${now}`); },
   };
-  const engine = new TurnTakingEngine(host, { lang: 'en', now: () => now });
+  const engine = new TurnTakingEngine(host, { lang: 'en', now: () => now, ...extra });
   const run = (ms: number, db: number) => {
     for (let t = 0; t < ms; t += 20) {
       if (agent.playing) agent.playedMs += 20;
@@ -166,6 +169,66 @@ describe('booking questions for engine businesses', () => {
   });
 });
 
+describe('speaker lock and pause budget', () => {
+  // The caller (speaker 0) asks; the agent answers; returns the harness mid-reply.
+  const midReply = (extra: Partial<EngineOptions>) => {
+    const h = harness(extra);
+    h.run(1000, -45);
+    h.run(1200, -22); h.engine.final('When can I come in?', { signal: 'speech_final', at: 0, confidence: 0.9, speaker: 0 }); h.run(400, -45);
+    Object.assign(h.agent, { busy: true, playing: true, playedMs: 0, spoken: 'We have openings on Tuesday at ten.' });
+    h.run(2000, -42);
+    return h;
+  };
+
+  it('reports the speaker of most of the words', () => {
+    expect(dominantSpeaker([{ speaker: 1 }, { speaker: 0 }, { speaker: 1 }])).toBe(1);
+    expect(dominantSpeaker([{ word: 'a' }])).toBeUndefined();
+    expect(dominantSpeaker(undefined)).toBeUndefined();
+  });
+
+  it('someone else talking over the reply does not stop it; the main caller does', () => {
+    const h = midReply({ speakerLock: true });
+    h.run(300, -22);
+    h.engine.interim('did you bring the old reports', 0.9, 1);
+    h.engine.final('did you bring the old reports', { signal: 'speech_final', at: 0, confidence: 0.9, speaker: 1 });
+    h.run(1500, -42);
+    expect(h.log.some(l => l.startsWith('stop'))).toBe(false);
+    expect(h.log.some(l => l.startsWith('resume@'))).toBe(true);
+    h.run(2500, -42);
+    h.run(300, -22);
+    h.engine.interim('Wait, I need Tuesday', 0.8, 0);
+    expect(h.log.some(l => l.startsWith('stop:confirmed'))).toBe(true);
+  });
+
+  it('without the lock, the same words stop the reply (today\'s behaviour)', () => {
+    const h = midReply({});
+    h.run(300, -22);
+    h.engine.interim('did you bring the old reports', 0.9, 1);
+    expect(h.log.some(l => l.startsWith('stop'))).toBe(true);
+  });
+
+  it('a second person can take a turn while the agent is quiet (two people booking)', () => {
+    const h = midReply({ speakerLock: true });
+    Object.assign(h.agent, { busy: false, playing: false });
+    h.run(500, -45);
+    h.run(1200, -24);
+    h.engine.final('And one for me on Friday too?', { signal: 'speech_final', at: 0, confidence: 0.9, speaker: 1 });
+    h.run(600, -45);
+    expect(h.log.some(l => l.startsWith('commit:And one for me on Friday too?'))).toBe(true);
+  });
+
+  it('after two pauses with no words, repeating noise no longer pauses the reply; words still stop it', () => {
+    const h = midReply({});
+    const pauses = () => h.log.filter(l => l.startsWith('pause@')).length;
+    for (let i = 0; i < 3; i++) { h.run(300, -22); h.run(2600, -42); }   // three ring bursts, no words
+    expect(pauses()).toBe(2);
+    h.run(600, -22);                                                    // the caller really talks: words decide
+    expect(pauses()).toBe(2);
+    h.engine.interim('Wait, I need Tuesday instead', 0.9);
+    expect(h.log.some(l => l.startsWith('stop'))).toBe(true);
+  });
+});
+
 describe('early finalize', () => {
   it('asks the STT for its final words 250 ms after the caller goes quiet, once per utterance', () => {
     const h = harness();
@@ -209,5 +272,34 @@ describe('early finalize on a noisy line', () => {
     h.engine.interim('I would like to book', 0.9);
     h.run(800, -30);
     expect(h.log.some(l => l.startsWith('finalize@'))).toBe(false);
+  });
+});
+
+describe('speculative start on the engine', () => {
+  it('offers the held words for an early reply, cancels when the caller carries on, offers the joined words', () => {
+    const h = harness();
+    h.run(1000, -45);
+    h.run(1200, -22);
+    h.engine.final('I want to book a cleaning for', { signal: 'speech_final', at: 0, confidence: 0.9 });
+    expect(h.log.at(-1)).toMatch(/^tentative:I want to book a cleaning for@/);
+    h.run(500, -45);
+    h.run(300, -22);
+    h.engine.interim('my daughter', 0.9);                 // carried on
+    expect(h.log.at(-1)).toMatch(/^cancel@/);
+    h.run(500, -22);
+    h.engine.final('my daughter on Friday.', { signal: 'speech_final', at: 0, confidence: 0.9 });
+    expect(h.log.at(-1)).toMatch(/^tentative:I want to book a cleaning for my daughter on Friday\.@/);
+    h.run(1500, -45);
+    const tail = h.log.slice(-2).join(' ');
+    expect(tail).toMatch(/commit:I want to book a cleaning for my daughter on Friday\./);
+    expect(h.log.filter(l => l.startsWith('cancel@'))).toHaveLength(1);
+  });
+
+  it('offers nothing while the agent is talking', () => {
+    const h = harness();
+    h.run(1000, -45);
+    Object.assign(h.agent, { busy: true, playing: false });
+    h.engine.final('okay', { signal: 'speech_final', at: 0, confidence: 0.9 });
+    expect(h.log.some(l => l.startsWith('tentative:'))).toBe(false);
   });
 });

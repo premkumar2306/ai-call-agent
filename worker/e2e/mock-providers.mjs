@@ -22,7 +22,7 @@ import http from 'node:http';
 import { WebSocketServer } from 'ws';
 
 export async function startMocks({ port = 0 } = {}) {
-  const log = { tts: [], stt: [], anthropic: [], razorpay: [], plivo: [], hangups: [], email: [], whatsapp: [], sms: [], deepgramRest: [], other: [], sttAudio: { deepgram: 0, sarvam: 0 }, sarvamSttFormats: new Set() };
+  const log = { calendarEvents: [], tts: [], stt: [], anthropic: [], razorpay: [], plivo: [], hangups: [], email: [], whatsapp: [], sms: [], deepgramRest: [], other: [], sttAudio: { deepgram: 0, sarvam: 0, 'sarvam-rt': 0 }, sarvamSttFormats: new Set() };
   let stt = null;   // the call's open speech-recognition socket { kind, ws, t }
   const failing = new Set();
   // Calls whose carrier ignored our stream close: still live until a REST hangup arrives.
@@ -66,6 +66,18 @@ export async function startMocks({ port = 0 } = {}) {
         if (faults.ttsDelayMs) await sleep(faults.ttsDelayMs);
         log.tts.push({ provider: 'sarvam', text: b.text, format: { codec: b.output_audio_codec, sample_rate: b.speech_sample_rate, language: b.language_code }, pace: b.pace, at: Date.now() });
         return audioResponse(res, b.text);
+      }
+      // Google OAuth and Calendar: any code connects, free/busy is empty, events are logged.
+      if (host === 'oauth2.googleapis.com' && path === '/token') {
+        const idToken = `x.${Buffer.from(JSON.stringify({ email: 'clinic@example.com' })).toString('base64url')}.x`;
+        return json(res, 200, { access_token: 'g-access-mock', refresh_token: 'g-refresh-mock', expires_in: 3600, id_token: idToken, scope: 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly' });
+      }
+      if (host === 'www.googleapis.com' && path === '/calendar/v3/freeBusy') {
+        return json(res, 200, { calendars: Object.fromEntries(JSON.parse(body).items.map(i => [i.id, { busy: [] }])) });
+      }
+      if (host === 'www.googleapis.com' && /^\/calendar\/v3\/calendars\/[^/]+\/events$/.test(path) && req.method === 'POST') {
+        log.calendarEvents.push({ ...JSON.parse(body), at: Date.now() });
+        return json(res, 200, { id: `gcal-${log.calendarEvents.length}` });
       }
       if (host === 'graph.facebook.com') return graph(req, path, body, res, log, url);
       // Carrier call-control REST (CallTerminator): status reads and hangups.
@@ -117,6 +129,7 @@ export async function startMocks({ port = 0 } = {}) {
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://mock');
     const kind = url.pathname.startsWith('/api.deepgram.com/') ? 'deepgram'
+      : url.pathname.startsWith('/api.sarvam.ai/speech-to-text-realtime/') ? 'sarvam-rt'
       : url.pathname.startsWith('/api.sarvam.ai/speech-to-text') ? 'sarvam' : null;
     if (!kind) { socket.destroy(); return; }
     if (faults.sttRefuse > 0) { faults.sttRefuse--; log.other.push({ host: kind, path: 'upgrade', failed: true }); socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n'); socket.destroy(); return; }
@@ -125,9 +138,9 @@ export async function startMocks({ port = 0 } = {}) {
       log.stt.push({ kind, query: entry.query, at: Date.now() });
       stt = entry;
       ws.on('message', (data, isBinary) => {
-        if (kind === 'deepgram') {
-          if (isBinary) log.sttAudio.deepgram += data.length;
-          return;   // KeepAlive / Finalize / CloseStream control frames
+        if (kind === 'deepgram' || kind === 'sarvam-rt') {
+          if (isBinary) log.sttAudio[kind] += data.length;
+          return;   // control frames (KeepAlive / Finalize / CloseStream, or Sarvam's {"event":"end"})
         }
         try {
           const m = JSON.parse(String(data));
@@ -160,6 +173,17 @@ export async function startMocks({ port = 0 } = {}) {
       ws.send(results(false, false));
       await sleep(200);
       ws.send(results(true, true));
+    } else if (kind === 'sarvam-rt') {
+      // Sarvam's realtime socket: partial words while the caller talks, then the final.
+      const words = text.split(/\s+/);
+      ws.send(JSON.stringify({ event: 'vad.speech_start' }));
+      await sleep(120);
+      ws.send(JSON.stringify({ event: 'transcript.partial', text: words.slice(0, Math.ceil(words.length / 2)).join(' ') }));
+      await sleep(Math.max(80, voicedMs - 120));
+      ws.send(JSON.stringify({ event: 'transcript.partial', text }));
+      ws.send(JSON.stringify({ event: 'vad.speech_end' }));
+      await sleep(60);
+      ws.send(JSON.stringify({ event: 'transcript.final', text, words: [] }));
     } else {
       ws.send(JSON.stringify({ type: 'events', data: { signal_type: 'START_SPEECH' } }));
       await sleep(voicedMs);
@@ -176,6 +200,10 @@ export async function startMocks({ port = 0 } = {}) {
       ws.send(JSON.stringify({ type: 'SpeechStarted', timestamp: stt.t }));
       await sleep(250);
       ws.send(JSON.stringify({ type: 'UtteranceEnd', last_word_end: stt.t + 0.3 }));
+    } else if (kind === 'sarvam-rt') {
+      ws.send(JSON.stringify({ event: 'vad.speech_start' }));
+      await sleep(250);
+      ws.send(JSON.stringify({ event: 'vad.speech_end' }));
     } else {
       ws.send(JSON.stringify({ type: 'events', data: { signal_type: 'START_SPEECH' } }));
       await sleep(250);

@@ -8,7 +8,7 @@ import { getOrders } from '../services/order.service';
 import { getBookedDatetimes } from '../services/tool-router.service';
 import { getCalendarBusy } from '../services/calendar';
 import { saveTranscript } from '../services/transcript.service';
-import { missedCallFollowUp } from '../services/whatsapp-outbound';
+import { missedCallFollowUp, everyCallWhatsapp } from '../services/whatsapp-outbound';
 import { callStartNotice, recordConsent } from '../services/disclosure';
 import { assistantNameOf, getVertical } from '../services/verticals';
 import { dtmfAction, digitsUtterance } from '../services/dtmf';
@@ -446,6 +446,8 @@ export class CallRelay extends DurableObject<Env> {
       stop: (cause, heard) => this.bargeIn(cause, heard),
       commit: (text, end) => this.startCallerTurn(text, end),
       finalize: () => this.stt?.finalize?.(),
+      tentative: (text, end) => this.startSpec(text, end),
+      tentativeCancel: () => this.discardSpec('caller continued'),
     }, {
       lang: this.voice.language,
       earlyFinalize: this.env.ENGINE_EARLY_FINALIZE !== '0',
@@ -896,7 +898,7 @@ export class CallRelay extends DurableObject<Env> {
   // nothing, record nothing, run no tool; when the hold releases with the same words the reply is adopted (its
   // audio is already buffered), otherwise it is aborted and dropped. Only while the assistant is idle.
   private startSpec(text: string, end?: EndInfo) {
-    if (!this.speculative || this.engine || !this.session || !this.twWs || this.endCallWhenDone) return;
+    if (!this.speculative || !this.session || !this.twWs || this.endCallWhenDone) return;
     this.discardSpec('replaced');
     if (this.agentActive || this.looksLikeEcho(text) || isDiscourseOnly(text, this.voice.language)) return;
     let resolve!: (ok: boolean) => void;
@@ -947,6 +949,8 @@ export class CallRelay extends DurableObject<Env> {
 
   // The caller's turn is complete: answer it (after any running turn settles).
   private startCallerTurn(text: string, end?: EndInfo, finalAt = performance.now()) {
+    // Engine: the hold ended on the words a reply is already running on (speculative start): play it.
+    if (this.spec) { if (this.spec.text === text) { this.adoptSpec(end, finalAt); return; } this.discardSpec('different text'); }
     if (!this.session || !this.twWs || this.endCallWhenDone) return;
     const gen = ++this.transcriptGen;
     const receivedAt = Date.now();
@@ -1239,7 +1243,7 @@ export class CallRelay extends DurableObject<Env> {
     this.followUpDone = true;
     const h = this.cache.history;
     try {
-      await missedCallFollowUp(this.env, {
+      const fu = await missedCallFollowUp(this.env, {
         businessType: this.session.businessType,
         callSid: this.callSid,
         callerPhone: this.session.callerPhone,
@@ -1250,6 +1254,14 @@ export class CallRelay extends DurableObject<Env> {
         durationSec: (Date.now() - this.streamStartedAt) / 1000,
         messageTaken: !!this.cache.messageId,
         transferred: !!this.cache.transferTo,
+      });
+      await everyCallWhatsapp(this.env, {
+        businessType: this.session.businessType,
+        callSid: this.callSid,
+        callerPhone: this.session.callerPhone,
+        phoneHash: this.session.sub,
+        startedAtSec: Math.floor(this.streamStartedAt / 1000),
+        alreadySent: fu === 'whatsapp' || fu === 'whatsapp_text' || fu === 'sms' || fu === 'skipped:recent',
       });
     } catch (e: any) {
       console.error('[follow-up]', e?.message || e);

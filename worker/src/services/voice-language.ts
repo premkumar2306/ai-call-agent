@@ -16,6 +16,18 @@ export type VoiceLanguage = typeof VOICE_LANGUAGES[number];
 export const STT_PROVIDERS = ['deepgram', 'sarvam'] as const;
 export type SttProviderName = typeof STT_PROVIDERS[number];
 export const TTS_PROVIDERS = ['cartesia', 'sarvam'] as const;
+
+/**
+ * How each speech-to-text provider feeds the turn-taking engine. Every provider must stream: live
+ * partial words while the caller talks (onInterim), the final words with the end of speech
+ * (onTranscript), and speech starts (onSpeechStart). A new provider adds its row here.
+ * `engineByDefault`: businesses on this provider get the engine unless they chose otherwise;
+ * a provider starts at false until real calls have validated it.
+ */
+export const STT_STREAMING: Record<SttProviderName, { partials: true; engineByDefault: boolean }> = {
+  deepgram: { partials: true, engineByDefault: true },
+  sarvam: { partials: true, engineByDefault: false },   // realtime socket (saaras:v4); not yet checked on real calls
+};
 export type TtsProviderName = typeof TTS_PROVIDERS[number];
 
 export interface VoiceSettings {
@@ -101,8 +113,8 @@ export function resolveTuning(meta: { countryCode?: string; tuning?: VoiceTuning
     interruption: t.interruption ?? (india ? 'low' : 'normal'),
     endpointing: t.endpointing ?? (india ? 'patient' : 'normal'),
     noiseCancellation: t.noiseCancellation ?? india,
-    // The engine for everyone unless a business chose legacy; Sarvam lines (no interim words) stay on legacy.
-    turnTaking: t.turnTaking ?? (meta?.voice?.sttProvider === 'sarvam' ? 'legacy' : 'engine'),
+    // The engine unless a business chose legacy, or its speech provider isn't on by default yet (STT_STREAMING).
+    turnTaking: t.turnTaking ?? (STT_STREAMING[(meta?.voice?.sttProvider ?? 'deepgram') as SttProviderName]?.engineByDefault === false ? 'legacy' : 'engine'),
   };
 }
 

@@ -71,12 +71,12 @@ function wrangler(args, opts = {}) {
   return r.stdout;
 }
 
-async function startWorker(mockUrl) {
+async function startWorker(mockUrl, extraVars = {}) {
   rmSync(STATE, { recursive: true, force: true });
   mkdirSync(STATE, { recursive: true });
   wrangler(['d1', 'execute', 'DB', '--local', '--persist-to', STATE, '--file=./schema.sql']);
   wrangler(['d1', 'migrations', 'apply', 'DB', '--local', '--persist-to', STATE]);
-  const vars = { NODE_ENV: 'staging', PROVIDER_MOCK_URL: mockUrl, ADMIN_SECRET: ADMIN, VOICE_BARGE_IN_ON_INTERIM: '1', ...SECRETS };
+  const vars = { NODE_ENV: 'staging', PROVIDER_MOCK_URL: mockUrl, ADMIN_SECRET: ADMIN, VOICE_BARGE_IN_ON_INTERIM: '1', ...SECRETS, ...extraVars };
   const args = ['wrangler', 'dev', '--port', String(PORT), '--ip', '127.0.0.1', '--persist-to', STATE, '--test-scheduled',
     ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`])];
   const out = openSync(join(STATE, 'wrangler.log'), 'w');
@@ -237,7 +237,7 @@ const CARRIERS = {
     startFrames: ({ callSid, streamSid, number, from }) => [
       { event: 'start', sequenceNumber: 0, start: { callId: callSid, streamId: streamSid, accountId: 'MAmock', from, to: number, tracks: ['inbound'], mediaFormat: { encoding: 'audio/x-mulaw', sampleRate: 8000 } }, extra_headers: '' },
     ],
-    callerFrame: ({ streamSid, seq }) => ({ event: 'media', sequenceNumber: seq, streamId: streamSid, media: { track: 'inbound', timestamp: String(seq * 20), chunk: seq, payload: Buffer.alloc(160, 0xff).toString('base64') } }),
+    callerFrame: ({ streamSid, seq, payload }) => ({ event: 'media', sequenceNumber: seq, streamId: streamSid, media: { track: 'inbound', timestamp: String(seq * 20), chunk: seq, payload: (payload ?? Buffer.alloc(160, 0xff)).toString('base64') } }),
     outbound(m) {
       if (m.event === 'playAudio') {
         const b = Buffer.from(m.media?.payload ?? '', 'base64');
@@ -1012,6 +1012,55 @@ async function engineScenario(mocks) {
   }
 }
 
+// A Sarvam (Hindi) business on the turn-taking engine: the call uses Sarvam's realtime socket, which streams
+// the carrier's µ-law as it arrives and reports partial words, and the engine answers and yields as on Deepgram.
+async function sarvamEngineScenario(mocks) {
+  const sc = SCENARIOS.find(x => x.key === 'in_plivo_hi');
+  const n = 'sarvam realtime engine';
+  console.log('\n▶ Sarvam realtime socket on the turn-taking engine (Hindi, Plivo)');
+  await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, turn_taking: 'engine' });
+  const r = {};
+  try {
+    const sttBefore = mocks.log.stt.length, audio0 = mocks.log.sttAudio['sarvam-rt'];
+    const call = await placeCall(mocks, {
+      carrier: 'plivo', number: sc.number, from: sc.from,
+      drive: async ({ call, quiet, voice, remainingMs }) => {
+        // The caller's voice is on the line while they talk (what the engine's acoustic layer listens to).
+        const talk = async (text, ms) => { voice(-22); await sleep(ms); await mocks.say(text, { voicedMs: 600 }); await sleep(150); voice(undefined); };
+        const llm0 = mocks.log.anthropic.length, frames0 = call.audioFrames;
+        // The scripted brain's long answer (as in the stop-word test on this line), so there is a reply to cut into.
+        await talk('Tell me about your services please.', 1200);
+        for (let i = 0; i < 160 && call.audioFrames === frames0; i++) await sleep(25);
+        await sleep(800);   // a second into the reply
+        r.answered = mocks.log.anthropic.length > llm0;
+        r.playing = remainingMs() > 0;
+        const c1 = call.cleared;
+        const onset = Date.now();
+        voice(-22);
+        for (let i = 0; i < 40 && call.cleared === c1; i++) await sleep(20);
+        r.clearMs = call.clearTimes.at(c1) ? call.clearTimes[c1] - onset : null;
+        await sleep(300);
+        await mocks.say('रुकिए, मुझे अपॉइंटमेंट बुक करना है।', { voicedMs: 600 });
+        await sleep(150);
+        voice(undefined);
+        await quiet(onset);
+      },
+    });
+    const opened = mocks.log.stt.slice(sttBefore).filter(s => s.kind === 'sarvam-rt');
+    const q = opened.at(-1)?.query ?? {};
+    check(n, 'engine calls open Sarvam\'s realtime socket (saaras:v4, fast partials)', opened.length >= 1 && q.model === 'saaras:v4' && q.stream_type === 'fast' && q.language_code === 'hi-IN', JSON.stringify(q));
+    check(n, 'the carrier\'s 8 kHz µ-law goes to Sarvam as it arrives (no resampling)', q.encoding === 'mulaw' && q.sample_rate === '8000' && mocks.log.sttAudio['sarvam-rt'] > audio0, `${mocks.log.sttAudio['sarvam-rt'] - audio0} bytes`);
+    check(n, 'the caller\'s question is answered', r.answered === true, JSON.stringify({ answered: r.answered, playing: r.playing }));
+    check(n, 'the reply pauses within ~300 ms of the caller cutting in', r.playing && r.clearMs != null && r.clearMs <= 400, `${r.clearMs}ms, playing ${r.playing}`);
+    await sleep(500);
+    const tr = sql(`SELECT turns FROM transcripts WHERE call_sid = '${call.callSid}'`);
+    const turns = tr[0] ? JSON.parse(tr[0].turns) : [];
+    check(n, 'the interruption is answered', turns.some(t => t.role === 'user' && /अपॉइंटमेंट/.test(t.content)), `${turns.length} turns`);
+  } finally {
+    await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL });
+  }
+}
+
 async function stopWordScenario(mocks) {
   for (const b of [
     { key: 'us_twilio', carrier: 'twilio', word: 'stop' },
@@ -1715,7 +1764,7 @@ async function whatsappProdScenario(mocks) {
 
   // Templates: create Avery's defaults on Meta, then approval arrives by webhook / sync.
   const t0 = await api('GET', '/admin/whatsapp/templates');
-  check(n, 'templates page: WABA configured, no event has an approved template yet', t0.wabaConfigured && t0.events.every(e => !e.ready) && t0.defaults.length === 7, JSON.stringify(t0.events.map(e => e.event)));
+  check(n, 'templates page: WABA configured, no event has an approved template yet', t0.wabaConfigured && t0.events.every(e => !e.ready) && t0.defaults.length === 9, JSON.stringify(t0.events.map(e => e.event)));
   const created = await api('POST', '/admin/whatsapp/templates', { event: 'reminder' });
   await api('POST', '/admin/whatsapp/templates', { event: 'missed_call' });
   const again = await api('POST', '/admin/whatsapp/templates', { event: 'reminder' });
@@ -2080,6 +2129,65 @@ async function speculativeScenario(mocks) {
   }
 }
 
+// The same on the turn-taking engine (US business, Twilio): the engine's own hold, not the adapter's.
+async function engineSpeculativeScenario(mocks) {
+  const n = 'speculative start (engine)';
+  console.log('\n▶ Speculative start on the turn-taking engine (US, Twilio)');
+  const sc = SCENARIOS.find(x => x.key === 'us_twilio');
+  mocks.faults.llmDelayMs = 400;
+  mocks.faults.ttsDelayMs = 150;
+  const clean = ['Tell me about your services please.'];
+  const cont = ['I want to book an appointment', 'for tomorrow morning at ten.'];
+  // What the Worker did with the early reply (adopted / discarded and why), so a slow run and an unused reply can be told apart.
+  const specLog = () => readFileSync(join(STATE, 'wrangler.log'), 'utf8').replace(/\x1b\[[0-9;]*m/g, '').split('\n').filter(l => /\[spec\]/.test(l)).map(l => l.trim().slice(0, 80));
+  const run = async (on, lines) => {
+    const seen = specLog().length;
+    await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, turn_taking: 'engine', speculative_start: on });
+    const r = {};
+    const call = await placeCall(mocks, {
+      carrier: 'twilio', number: sc.number, from: sc.from,
+      drive: async ({ call, quiet }) => {
+        for (let i = 0; i < 30 && !mocks.sttKind(); i++) await sleep(100);
+        const llm0 = mocks.log.anthropic.filter(a => a.stream).length;
+        const f0 = call.audioFrames, m0 = call.marks, t = Date.now();
+        await mocks.say(lines[0]);
+        if (lines[1]) { await sleep(250); await mocks.say(lines[1]); }   // carries on inside the engine's hold
+        await quiet(t);
+        r.llmCalls = mocks.log.anthropic.filter(a => a.stream).length - llm0;
+        r.frames = call.audioFrames - f0;
+        r.marks = call.marks - m0;
+      },
+    });
+    await sleep(600);
+    const td = await api('GET', `/admin/calls/${call.callSid}/turns`).catch(() => ({ turns: [] }));
+    const tr = sql(`SELECT turns FROM transcripts WHERE call_sid = '${call.callSid}'`);
+    r.turns = td.turns ?? [];
+    r.history = tr[0] ? JSON.parse(tr[0].turns) : [];
+    r.spec = specLog().slice(seen);
+    return r;
+  };
+  try {
+    const offClean = await run(false, clean), onClean = await run(true, clean);
+    const offCont = await run(false, cont), onCont = await run(true, cont);
+    const sent = r => r.turns[0]?.t_first_sent;
+    console.log(`  SIMULATOR speech_end → first_sent (LLM 400 ms, TTS 150 ms, engine hold): clean off ${sent(offClean)} ms, on ${sent(onClean)} ms; carries on: off ${sent(offCont)} ms, on ${sent(onCont)} ms`);
+    const stamps = r => { const x = r.turns[0] ?? {}; return `final ${x.t_final} phrase ${x.t_first_phrase} tts ${x.t_first_tts} sent ${x.t_first_sent}; ${r.spec.join(' | ') || 'no early reply'}`; };
+    console.log(`  timeline: clean off [${stamps(offClean)}]; clean on [${stamps(onClean)}]; carries on [${stamps(onCont)}]`);
+    check(n, 'on, caller finishes cleanly: the early reply is the one that plays', onClean.spec.length === 1 && /adopted/.test(onClean.spec[0]) && offClean.spec.length === 0, `on: ${onClean.spec.join(' | ') || 'none'}; off: ${offClean.spec.join(' | ') || 'none'}`);
+    check(n, 'off: one model call and one turn', offClean.llmCalls === 1 && offClean.turns.length === 1, `${offClean.llmCalls} call(s), ${offClean.turns.length} turn(s)`);
+    check(n, 'on, caller finishes cleanly: still one model call, one turn, one reply', onClean.llmCalls === 1 && onClean.turns.length === 1 && onClean.history.filter(t => t.role === 'assistant').length === offClean.history.filter(t => t.role === 'assistant').length, `${onClean.llmCalls} call(s), ${onClean.turns.length} turn(s)`);
+    check(n, 'on, caller finishes cleanly: first audio comes earlier by about the engine\'s hold (150 ms for a finished sentence)', sent(offClean) - sent(onClean) >= 100, `off ${sent(offClean)} → on ${sent(onClean)}`);
+    check(n, 'on, clean: the audio played is the same as with the flag off', onClean.marks === offClean.marks && Math.abs(onClean.frames - offClean.frames) <= 2, `marks ${onClean.marks}/${offClean.marks}, frames ${onClean.frames}/${offClean.frames}`);
+    check(n, 'on, caller continues: the early reply was thrown away, one reply is heard, same audio as flag off', onCont.marks === offCont.marks && Math.abs(onCont.frames - offCont.frames) <= 2 && onCont.llmCalls >= offCont.llmCalls, `marks ${onCont.marks}/${offCont.marks}, model calls ${onCont.llmCalls}/${offCont.llmCalls}`);
+    const users = onCont.history.filter(t => t.role === 'user'), bots = onCont.history.filter(t => t.role === 'assistant');
+    check(n, 'on, caller continues: history is clean — one caller turn with both parts, one reply', users.length === 1 && /book an appointment for tomorrow morning at ten/.test(users[0].content) && bots.length === 1, JSON.stringify(onCont.history.map(t => `${t.role}:${t.content.slice(0, 40)}`)));
+  } finally {
+    mocks.faults.llmDelayMs = 0;
+    mocks.faults.ttsDelayMs = 0;
+    await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, speculative_start: false });
+  }
+}
+
 // GET /admin/latency over everything the scenarios above just recorded.
 async function latencyApiScenario() {
   console.log('\n▶ latency report API');
@@ -2095,6 +2203,51 @@ async function latencyApiScenario() {
   // Simulator numbers only: local mocks, no real network, STT/TTS/LLM answer instantly.
   console.log('  SIMULATOR p50 ms (not production):', JSON.stringify(Object.fromEntries(Object.entries(r.segments).map(([k, v]) => [k, v.p50]))));
   for (const c of carriers) console.log(`    ${c}: speech_end→first_sent p50=${r.by_carrier[c].segments.speech_end_to_first_sent.p50} p90=${r.by_carrier[c].segments.speech_end_to_first_sent.p90} (${r.by_carrier[c].turns} turns)`);
+}
+
+// ── Booking confirmation with a calendar link ───────────────────────────────
+// Google keys would change the integrations and preflight checks, so this runs
+// last, on a fresh Worker that has them.
+
+const GOOGLE = { GOOGLE_CLIENT_ID: 'e2e.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'g-secret-mock', CALENDAR_TOKEN_KEY: 'cal-key-mock-0123456789abcdef' };
+
+async function calendarConfirmationScenario(mocks) {
+  const n = 'booking confirmation with calendar link';
+  console.log(`\n▶ ${n}`);
+  const B = 'in_cal', NUMBER = '+918047100096', FAMILY = 'avery_booking_calendar', from = '919812300901';
+  await setupBusiness({ key: B, name: 'Calendar Clinic', country: 'IN', phone: '+919876500004', number: NUMBER, provider: 'exotel' });
+  await api('PUT', '/admin/whatsapp-numbers', { phoneNumberId: WA.pnid, businessType: B, label: 'E2E calendar' });
+
+  const { url } = await api('POST', `/admin/calendar/${B}/google/connect`, { returnTo: 'http://localhost:5173/' });
+  const state = new URL(url).searchParams.get('state');
+  const callback = await fetch(`${BASE}/oauth/google/callback?code=mock&state=${encodeURIComponent(state)}`, { redirect: 'manual' });
+  const conn = (await api('GET', `/admin/calendar/${B}`)).connection;
+  check(n, 'Google Calendar connects', conn?.status === 'active' && conn.writeEvents, `${callback.status} ${conn?.status}`);
+
+  await api('POST', '/admin/whatsapp/templates', { event: 'confirmation_calendar' });
+  mocks.wa.templates.get(`${FAMILY}|en`).status = 'APPROVED';
+  await api('POST', '/admin/whatsapp/templates/sync');
+  await api('PUT', '/admin/whatsapp/templates/choice', { event: 'confirmation_calendar', family: FAMILY });
+  const before = await api('GET', `/admin/whatsapp/business/${B}`);
+  await api('PUT', `/admin/whatsapp/business/${B}`, { calendarConfirmation: true });
+
+  const t = Date.now();
+  await placeCall(mocks, { carrier: 'exotel', number: NUMBER, from: `0${from.slice(2)}`, lines: ["Hello, I'd like to book an appointment.", 'The first one works.'] });
+  let tpl = [];
+  for (let i = 0; i < 30 && !tpl.length; i++) { tpl = templateSends(mocks, from, t); if (!tpl.length) await sleep(200); }
+  await sleep(1500);   // anything extra would have gone by now
+  const all = sends(mocks, from, t);
+  const params = all[0]?.body.template?.components?.[0]?.parameters?.map(p => p.text) ?? [];
+  const events = mocks.log.calendarEvents.filter(e => e.at >= t);
+  const link = (() => { try { return new URL(params[4]); } catch { return null; } })();
+  const utc = v => new Date(`${v}${/(Z|[+-]\d\d:\d\d)$/.test(v) ? '' : '+05:30'}`).toISOString().replace(/[-:]|\.\d{3}/g, '');
+  const dates = events[0] ? `${utc(events[0].start.dateTime)}/${utc(events[0].end.dateTime)}` : 'no event';
+  check(n, 'off by default', before.settings.calendarConfirmation === false);
+  check(n, 'booked call creates one Google Calendar event', events.length === 1 && /Priya Sharma/.test(events[0].summary), events[0]?.summary ?? `${events.length} events`);
+  check(n, 'exactly one WhatsApp confirmation, no SMS to the caller', all.length === 1 && all[0].body.template?.name === FAMILY && mocks.log.sms.filter(m => m.at >= t && m.to === `+${from}`).length === 0,
+    `${all.length} WhatsApp: ${all[0]?.body.template?.name}`);
+  check(n, 'confirmation has clinic, service, time and a calendar link matching the event', params[0] === 'Calendar Clinic' && params[1] === 'Consultation' && !!params[2]
+    && link?.hostname === 'calendar.google.com' && link.searchParams.get('dates') === dates, params.join(' | '));
 }
 
 // ── Main ─────────────────────────────────────────────────────────────────────
@@ -2123,7 +2276,9 @@ try {
   if (!only || 'barge'.includes(only) || 'backchannel'.includes(only)) await onLegacy('us_twilio', () => backchannelScenario(mocks));
   if (!only || 'barge'.includes(only) || 'stop'.includes(only)) await onLegacy('us_twilio', () => stopWordScenario(mocks));
   if (!only || 'engine'.includes(only)) await engineScenario(mocks);
+  if (!only || 'engine'.includes(only) || 'sarvam-realtime'.includes(only)) await sarvamEngineScenario(mocks);
   if (!only || 'speculative'.includes(only)) await speculativeScenario(mocks);
+  if (!only || 'speculative'.includes(only)) await engineSpeculativeScenario(mocks);
   if (!only || 'guards'.includes(only)) await guardsScenario(mocks);
   if (!only || 'hangup'.includes(only) || 'guards'.includes(only)) await hangupScenario(mocks);
   if (!only || 'voice'.includes(only) || 'feel'.includes(only)) await voiceFeelScenario(mocks);
@@ -2140,6 +2295,12 @@ try {
   if (!only || 'whatsapp'.includes(only)) await whatsappProdScenario(mocks);
   if (!only || 'integrations'.includes(only)) await integrationsScenario(mocks);
   if (!only || 'guardrails'.includes(only)) await guardrailsScenario(mocks);
+  if (!only || 'calendar'.includes(only)) {
+    process.kill(-worker.pid, 'SIGTERM');
+    for (let i = 0; i < 50; i++) { try { await fetch(`${BASE}/health`); await sleep(200); } catch { break; } }
+    worker = await startWorker(mocks.url, GOOGLE);
+    await calendarConfirmationScenario(mocks);
+  }
   // E2E_HOLD=1: keep the Worker running on its seeded data (for screenshots) until Ctrl-C.
   if (process.env.E2E_HOLD) {
     console.log(`\nHOLDING: Worker on ${BASE} (admin key ${ADMIN}); Ctrl-C to stop`);

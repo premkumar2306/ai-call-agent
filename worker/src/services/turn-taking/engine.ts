@@ -24,19 +24,29 @@ export interface EngineHost {
   stop(cause: string, heard?: string): void;   // drop the reply for good
   commit(text: string, end?: EndInfo): void;   // the caller's turn is complete
   finalize?(): void;             // ask the STT for its final words now (the caller went quiet)
+  tentative?(text: string, end?: EndInfo): void;   // a turn is being held: a reply may start on these words, unheard
+  tentativeCancel?(): void;      // ...the caller carried on: that reply is void
 }
 
 export interface EngineOptions {
   lang: VoiceLanguage; level?: InterruptionLevel; patient?: boolean; now: () => number;
   /** Ask the STT for its final words once the caller has been quiet EARLY_FINALIZE_MS (default on). */
   earlyFinalize?: boolean;
+  /** Speaker labels (diarization): only the main caller (the speaker of the first turn) can cut the agent off.
+   *  Anyone may still take a turn while the agent is quiet, so two people booking together both work. */
+  speakerLock?: boolean;
 }
 
 /** Per-turn numbers for the timeline (never words). */
-export interface EngineTurnStats { pauses: number; resumes: number; confirms: number; yieldMs?: number; snrDb?: number; noiseDb?: number; /** Early finalize requests (caller went quiet with words in progress). */ finalizes?: number }
+export interface EngineTurnStats { pauses: number; resumes: number; confirms: number; yieldMs?: number; snrDb?: number; noiseDb?: number; /** Early finalize requests (caller went quiet with words in progress). */ finalizes?: number; /** Words ignored as another speaker's (speakerLock). */ otherSpeaker?: number }
 
 export type Verdict = 'complete' | 'ambiguous' | 'incomplete';
 export const HOLD_MS: Record<Verdict, number> = { complete: 150, ambiguous: 450, incomplete: 1200 };
+/** Pause budget: after this many pauses that ended with no words within the window, sound alone no longer
+ *  pauses the reply (words still stop it) until the window passes. Repeating noise (rings, beeps, chimes,
+ *  crying) otherwise pauses the agent every few seconds. */
+export const FALSE_PAUSE_LIMIT = 2;
+export const FALSE_PAUSE_WINDOW_MS = 10_000;
 
 /** Onset: above the noise median by `margin` and above the noise's own tail (the lab sweeps these). */
 export const ONSET = { margin: { low: 7, normal: 6, high: 4 } as Record<InterruptionLevel, number>, tailPct: 0.97, tailMargin: 1 };
@@ -136,6 +146,11 @@ export class TurnTakingEngine {
   private interrupted = false;    // confirmed: the caller has the floor
   private resumedAt = -1e9;
   private lastCommitAt = -1e9;
+  /** When recent pauses ended with no words (the pause budget). */
+  private falsePauses: number[] = [];
+  /** Diarized speaker of the first committed turn (speakerLock), and of the turn being held. */
+  private mainSpeaker?: number;
+  private pendingSpeaker?: number;
   private pending = '';
   private pendingEnd?: EndInfo;
   private holdUntil = 0;
@@ -207,6 +222,7 @@ export class TurnTakingEngine {
       if (gone || now - p.at > (wordsComing ? PAUSE_MAX_WORDS_MS : PAUSE_MAX_MS)) {
         this.paused = undefined;
         this.resumedAt = now;
+        if (p.lastWordsAt < p.at) this.falsePauses.push(now);
         this.stats.resumes++;
         this.resumesThisReply++;
         this.callerSamples = [];
@@ -218,6 +234,8 @@ export class TurnTakingEngine {
     if (this.host.audioPlayedMs() < MIN_AUDIO_MS || now - this.resumedAt < REFRACTORY_MS) return;
     if (avg <= Math.max(h.med + ONSET.margin[this.level], h.tail + ONSET.tailMargin)) return;
     if (!Number.isNaN(this.callerLevel) && cleanDb(avg, h.med) < this.callerLevel - DIRECTED_GATE_DB) return;
+    while (this.falsePauses.length && this.falsePauses[0]! < now - FALSE_PAUSE_WINDOW_MS) this.falsePauses.shift();
+    if (this.falsePauses.length >= FALSE_PAUSE_LIMIT) return;   // repeating noise: wait for words
     // Just after a resume, only steadier voice pauses it again (fragments and "haan" made it stutter).
     const again = this.resumesThisReply > 0 && now - this.resumedAt < 2000;
     if (this.recentVoiced.reduce((a, b) => a + b, 0) < (again ? 7 : 5) || !this.host.pause()) return;
@@ -255,6 +273,7 @@ export class TurnTakingEngine {
     if (cause !== 'continuation' && !this.soundsLikeCaller(this.paused ? this.paused.onsetAt - 200 : this.opts.now() - 2500)) return false;
     this.paused = undefined;
     this.interrupted = true;
+    this.falsePauses = [];
     this.stats.confirms++;
     this.host.stop(cause, text);
     return true;
@@ -266,11 +285,21 @@ export class TurnTakingEngine {
       && !isBackchannelLow(text, this.opts.lang) && tokens(text).length >= 1 && (conf === undefined || conf >= 0.5);
   }
 
-  interim(text: string, conf?: number): void {
+  /** Words from someone other than the main caller (speakerLock, with speaker labels on both). */
+  private otherSpeaker(speaker?: number): boolean {
+    return !!this.opts.speakerLock && speaker !== undefined && this.mainSpeaker !== undefined && speaker !== this.mainSpeaker;
+  }
+
+  interim(text: string, conf?: number, speaker?: number): void {
     if (!text.trim()) return;
     const now = this.opts.now();
+    // Someone else talking while the agent speaks or is paused: like noise, it can't take the floor.
+    if (this.otherSpeaker(speaker) && (this.paused || this.host.agentBusy())) { this.stats.otherSpeaker = (this.stats.otherSpeaker ?? 0) + 1; return; }
     if (!this.host.agentPlaying()) { this.interimAt = now; this.finalizeAsked = false; }
-    if (this.pending && (conf === undefined || conf >= 0.5) && !this.isEcho(text) && !isBackchannelLow(text, this.opts.lang)) this.openInterimAt = now;
+    if (this.pending && (conf === undefined || conf >= 0.5) && !this.isEcho(text) && !isBackchannelLow(text, this.opts.lang)) {
+      this.openInterimAt = now;
+      this.cancelTentative();   // the caller carried on: the words will change
+    }
     if (this.paused) {
       this.paused.lastWordsAt = now;
       if (this.confirms(text, conf, false)) this.confirm('confirmed', text);
@@ -289,6 +318,7 @@ export class TurnTakingEngine {
     const conf = end?.confidence;
     // Unsure words with no caller voice on the line: background speech or noise.
     if (conf !== undefined && conf < UNSURE_CONF && this.callerVoiceMsSince(this.lastCommitAt) < 300) return;
+    if (this.otherSpeaker(end?.speaker) && (this.paused || this.host.agentBusy())) { this.stats.otherSpeaker = (this.stats.otherSpeaker ?? 0) + 1; return; }
     if (this.paused) {
       this.paused.lastWordsAt = now;
       if (!this.confirms(t, conf, false) || !this.confirm('confirmed', t)) return;
@@ -299,13 +329,17 @@ export class TurnTakingEngine {
       if (!ok) return;   // noise, a backchannel, someone else
     }
     // The caller has the floor: how long to wait for more.
+    if (this.pending) this.cancelTentative();
     this.pending = join(this.pending, t);
     this.pendingEnd = end;
+    this.pendingSpeaker ??= end?.speaker;
     const verdict = !this.host.agentBusy() && isDiscourseOnly(this.pending, this.opts.lang) ? 'incomplete'
       : judgeTurn(this.pending, this.opts.lang, { agentAsked: this.host.heardAsked(), askedMany: this.host.askedMany?.(), signal: end?.signal });
     const noisy = (this.snrDb ?? 99) < 12;
     this.holdStartedAt = now;
     this.holdUntil = now + HOLD_MS[verdict] + (verdict === 'complete' ? 0 : (noisy ? NOISY_EXTRA_MS : 0) + (this.opts.patient ? PATIENT_EXTRA_MS : 0));
+    // The reply can start on these words while the hold runs (the relay plays it only if the hold ends on them).
+    if (!this.host.agentBusy()) { this.tentativeOut = true; this.host.tentative?.(this.pending, end); }
   }
 
   private finalizeTick(now: number) {
@@ -321,6 +355,9 @@ export class TurnTakingEngine {
     this.host.finalize();
   }
 
+  private tentativeOut = false;
+  private cancelTentative() { if (this.tentativeOut) { this.tentativeOut = false; this.host.tentativeCancel?.(); } }
+
   private holdTick(now: number) {
     if (!this.pending || !this.holdUntil) return;
     // Waits never stack past MAX_QUIET_WAIT_MS of the caller being quiet (a 3–4 s silence is worse than early).
@@ -333,6 +370,7 @@ export class TurnTakingEngine {
       }
     }
     const [text, end] = [this.pending, this.pendingEnd];
+    this.tentativeOut = false;   // the commit itself adopts or replaces it
     this.pending = '';
     this.pendingEnd = undefined;
     this.holdUntil = 0;
@@ -344,6 +382,8 @@ export class TurnTakingEngine {
       this.callerLevel = Number.isNaN(this.callerLevel) ? p75 : 0.7 * this.callerLevel + 0.3 * p75;
     }
     this.callerSamples = [];
+    if (this.mainSpeaker === undefined) this.mainSpeaker = this.pendingSpeaker;
+    this.pendingSpeaker = undefined;
     this.host.commit(text, end);
   }
 

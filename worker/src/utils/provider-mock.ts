@@ -2,7 +2,7 @@ import type { Env } from '../types';
 
 // End-to-end test hook (worker/e2e/): send every call to an outside service
 // (Anthropic, Deepgram, Cartesia, Sarvam, Razorpay, Resend, Twilio REST,
-// WhatsApp, and the integration checks' Plivo and Exotel) to a
+// WhatsApp, Google Calendar, and the integration checks' Plivo and Exotel) to a
 // local stand-in instead, so a whole phone call can run on one machine with no accounts or keys:
 //
 //   https://api.sarvam.ai/text-to-speech/stream  →  $PROVIDER_MOCK_URL/api.sarvam.ai/text-to-speech/stream
@@ -22,6 +22,8 @@ export const MOCKED_HOSTS = new Set([
   'api.plivo.com',
   'api.exotel.com',
   'api.in.exotel.com',
+  'oauth2.googleapis.com',  // e2e: Google Calendar
+  'www.googleapis.com',
   'ics.mock.test',          // e2e: a practice-software ICS feed (launch 6)
 ]);
 

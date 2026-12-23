@@ -35,7 +35,7 @@ export function createTestD1(): D1Database & { sqlite: DatabaseSync } {
       const st = db.prepare(sql);
       if (!st.columns().length) { st.run(...params); return []; }
       st.setReturnArrays(true);
-      return st.all(...params) as unknown[][];
+      return st.all(...params) as unknown as unknown[][];   // rows come back as arrays after setReturnArrays
     },
     async first(col?: string) {
       const row = db.prepare(sql).get(...params) as Record<string, unknown> | undefined;

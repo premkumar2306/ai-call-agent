@@ -14,7 +14,7 @@ describe('provider mock (e2e only)', () => {
       .toBe('http://127.0.0.1:9/api.sarvam.ai/text-to-speech/stream?x=1');
     expect(mockedUrl('https://api.deepgram.com/v1/listen?model=nova-3', 'http://m'))
       .toBe('http://m/api.deepgram.com/v1/listen?model=nova-3');
-    expect(mockedUrl('https://oauth2.googleapis.com/token', 'http://m')).toBeNull();
+    expect(mockedUrl('https://accounts.google.com/o/oauth2/v2/auth', 'http://m')).toBeNull();
     expect(mockedUrl('not a url', 'http://m')).toBeNull();
   });
 
