@@ -9,8 +9,9 @@ import { resolveVoiceSettings } from './voice-language';
 import { hashId } from '../utils/identity';
 import { customerHashSalt } from '../config';
 import { sendSms } from './sms';
-import { eventChoices, type WaEvent } from './whatsapp-templates';
-import { formatWhen, sendEventMessage } from './whatsapp-outbound';
+import { eventChoices, resolveTemplate, type WaEvent } from './whatsapp-templates';
+import { formatWhen, getBusinessSettings, sendEventMessage } from './whatsapp-outbound';
+import { googleCalendarLink } from './calendar-link';
 import type { ReplyLanguage } from './whatsapp-api';
 
 // Tells people what the agent did: the business (email to the sector's
@@ -54,6 +55,17 @@ export function bookingSummary(order: Order, meta?: SectorMeta | null): string {
   ].filter(Boolean).join('\n');
 }
 
+/** The booked visit's length: its stored end, else the service's duration (60 if unknown). */
+async function bookingDuration(env: Env, order: Order): Promise<number> {
+  if (order.endsAt && order.scheduledAt) {
+    const minutes = (Date.parse(`${order.endsAt.slice(0, 16)}:00Z`) - Date.parse(`${order.scheduledAt.slice(0, 16)}:00Z`)) / 60_000;
+    if (minutes > 0) return minutes;
+  }
+  const row = await env.DB.prepare('SELECT duration_minutes FROM products WHERE id = ?').bind(order.productId)
+    .first<{ duration_minutes: number | null }>().catch(() => null);
+  return row?.duration_minutes || 60;
+}
+
 export async function notifyBooking(env: Env, meta: SectorMeta | null | undefined, order: Order, event: BookingEvent): Promise<void> {
   // svt/latency-test.mjs bookings (see /admin/stream-token) tell nobody.
   if (order.customerIdHashed.startsWith('synthetic-latency-test')) return;
@@ -75,21 +87,33 @@ export async function notifyBooking(env: Env, meta: SectorMeta | null | undefine
     // (Operator → WhatsApp), the customer gets it on WhatsApp, with this text
     // as the SMS fallback; otherwise SMS as before.
     const waEvent: WaEvent = event === 'cancelled' ? 'cancellation' : 'confirmation';
-    if ((await eventChoices(env).catch(() => ({} as Record<string, string>)))[waEvent]) {
-      const lang = resolveVoiceSettings(meta).language as ReplyLanguage;
+    // Per business, off by default: the confirmation with address and calendar
+    // link replaces the plain one, once its template is approved.
+    const lang = resolveVoiceSettings(meta).language as ReplyLanguage;
+    const withCalendar = event !== 'cancelled' && !!order.scheduledAt
+      && (await getBusinessSettings(env, order.businessType)).calendarConfirmation
+      && !!(await resolveTemplate(env, 'confirmation_calendar', lang).catch(() => null));
+    if (withCalendar) {
+      const link = googleCalendarLink({
+        title: `${order.productName} - ${name}`, scheduledAt: order.scheduledAt!,
+        durationMinutes: await bookingDuration(env, order), timeZone: meta?.timezone, location: meta?.address,
+      });
+      const params = [name, order.productName, formatWhen(order.scheduledAt!, lang), meta?.address || '-', link];
+      jobs.push(sendEventMessage(env, { event: 'confirmation_calendar', businessType: order.businessType, phone: order.callbackPhone, params, lang, smsText: text })
+        .then(r => console.log(`[notify] confirmation_calendar: ${r}`)));
+    } else if ((await eventChoices(env).catch(() => ({} as Record<string, string>)))[waEvent]) {
       const params = [name, order.productName, order.scheduledAt ? formatWhen(order.scheduledAt, lang) : '-'];
       jobs.push(sendEventMessage(env, { event: waEvent, businessType: order.businessType, phone: order.callbackPhone, params, lang, smsText: text })
         .then(r => console.log(`[notify] ${waEvent}: ${r}`)));
-      await Promise.all(jobs);
-      return;
-    }
-    jobs.push(sendSms(env, order.callbackPhone, text).catch(logFail('confirmation text')));
-    // WhatsApp too, via the approved template — only once WA_CONFIRMATION_TEMPLATE is set.
-    if (env.WA_CONFIRMATION_TEMPLATE) {
-      const phone = order.callbackPhone;
-      jobs.push(hashId(phone.replace(/\D/g, ''), customerHashSalt(env)).then(phoneHash => confirmBookingOnWhatsApp(env, {
-        businessType: order.businessType, phone, phoneHash, text, lang: resolveVoiceSettings(meta).language,
-      })).then(() => undefined).catch(logFail('WhatsApp confirmation')));
+    } else {
+      jobs.push(sendSms(env, order.callbackPhone, text).catch(logFail('confirmation text')));
+      // WhatsApp too, via the approved template — only once WA_CONFIRMATION_TEMPLATE is set.
+      if (env.WA_CONFIRMATION_TEMPLATE) {
+        const phone = order.callbackPhone;
+        jobs.push(hashId(phone.replace(/\D/g, ''), customerHashSalt(env)).then(phoneHash => confirmBookingOnWhatsApp(env, {
+          businessType: order.businessType, phone, phoneHash, text, lang: resolveVoiceSettings(meta).language,
+        })).then(() => undefined).catch(logFail('WhatsApp confirmation')));
+      }
     }
   }
   await Promise.all(jobs);

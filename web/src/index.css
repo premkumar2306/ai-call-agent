@@ -297,6 +297,17 @@ button.stat:hover { border-color: var(--accent-border); background: var(--surfac
 .setup-line { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .setup-line .progress { flex: 1 1 120px; max-width: 220px; }
 
+/* Guided setup: one step open at a time. */
+.wizard { list-style: none; margin: var(--s3) 0; padding: 0; }
+.wizard li { border-top: 1px solid var(--border); }
+.wizard-head { display: flex; gap: 12px; align-items: center; width: 100%; padding: 12px 0; min-height: 44px; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.wizard-head .what { flex: 1; min-width: 0; display: grid; }
+.wizard-body { padding: 0 0 var(--s3) 36px; }
+.wizard-body ol { padding-left: 1.2em; }
+.copy-row { display: flex; gap: var(--s2); align-items: center; margin: var(--s2) 0; }
+.copy-row code { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 480px) { .wizard-body { padding-left: 0; } }
+
 /* Tabs inside a page. */
 .segmented { display: flex; gap: var(--s1); border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
 .segmented button { border: 0; background: none; padding: var(--s2) 12px; color: var(--text-muted); font-weight: 500; font-size: var(--fs-base); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }

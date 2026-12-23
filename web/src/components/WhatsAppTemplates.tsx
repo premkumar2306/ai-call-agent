@@ -18,6 +18,7 @@ const FALLBACK: Record<string, string> = {
   reminder: 'Without one: SMS (if set up), else skipped.',
   cancellation: 'Without one: SMS, as today.',
   missed_call: 'Without one: skipped (logged).',
+  confirmation_calendar: 'Without one: the plain booking confirmation.',
 };
 
 export default function WhatsAppTemplates({ base, adminKey }: { base: string; adminKey: string }) {

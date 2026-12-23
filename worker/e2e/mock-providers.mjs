@@ -22,7 +22,7 @@ import http from 'node:http';
 import { WebSocketServer } from 'ws';
 
 export async function startMocks({ port = 0 } = {}) {
-  const log = { tts: [], stt: [], anthropic: [], razorpay: [], plivo: [], hangups: [], email: [], whatsapp: [], sms: [], deepgramRest: [], other: [], sttAudio: { deepgram: 0, sarvam: 0, 'sarvam-rt': 0 }, sarvamSttFormats: new Set() };
+  const log = { calendarEvents: [], tts: [], stt: [], anthropic: [], razorpay: [], plivo: [], hangups: [], email: [], whatsapp: [], sms: [], deepgramRest: [], other: [], sttAudio: { deepgram: 0, sarvam: 0, 'sarvam-rt': 0 }, sarvamSttFormats: new Set() };
   let stt = null;   // the call's open speech-recognition socket { kind, ws, t }
   const failing = new Set();
   // Calls whose carrier ignored our stream close: still live until a REST hangup arrives.
@@ -66,6 +66,18 @@ export async function startMocks({ port = 0 } = {}) {
         if (faults.ttsDelayMs) await sleep(faults.ttsDelayMs);
         log.tts.push({ provider: 'sarvam', text: b.text, format: { codec: b.output_audio_codec, sample_rate: b.speech_sample_rate, language: b.language_code }, pace: b.pace, at: Date.now() });
         return audioResponse(res, b.text);
+      }
+      // Google OAuth and Calendar: any code connects, free/busy is empty, events are logged.
+      if (host === 'oauth2.googleapis.com' && path === '/token') {
+        const idToken = `x.${Buffer.from(JSON.stringify({ email: 'clinic@example.com' })).toString('base64url')}.x`;
+        return json(res, 200, { access_token: 'g-access-mock', refresh_token: 'g-refresh-mock', expires_in: 3600, id_token: idToken, scope: 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly' });
+      }
+      if (host === 'www.googleapis.com' && path === '/calendar/v3/freeBusy') {
+        return json(res, 200, { calendars: Object.fromEntries(JSON.parse(body).items.map(i => [i.id, { busy: [] }])) });
+      }
+      if (host === 'www.googleapis.com' && /^\/calendar\/v3\/calendars\/[^/]+\/events$/.test(path) && req.method === 'POST') {
+        log.calendarEvents.push({ ...JSON.parse(body), at: Date.now() });
+        return json(res, 200, { id: `gcal-${log.calendarEvents.length}` });
       }
       if (host === 'graph.facebook.com') return graph(req, path, body, res, log, url);
       // Carrier call-control REST (CallTerminator): status reads and hangups.
