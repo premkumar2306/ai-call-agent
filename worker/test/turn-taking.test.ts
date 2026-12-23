@@ -29,6 +29,8 @@ function harness() {
     stop: (cause) => { agent.playing = false; agent.busy = false; log.push(`stop:${cause}@${now}`); },
     commit: (text) => { log.push(`commit:${text}@${now}`); },
     finalize: () => { log.push(`finalize@${now}`); },
+    tentative: (text) => { log.push(`tentative:${text}@${now}`); },
+    tentativeCancel: () => { log.push(`cancel@${now}`); },
   };
   const engine = new TurnTakingEngine(host, { lang: 'en', now: () => now });
   const run = (ms: number, db: number) => {
@@ -209,5 +211,34 @@ describe('early finalize on a noisy line', () => {
     h.engine.interim('I would like to book', 0.9);
     h.run(800, -30);
     expect(h.log.some(l => l.startsWith('finalize@'))).toBe(false);
+  });
+});
+
+describe('speculative start on the engine', () => {
+  it('offers the held words for an early reply, cancels when the caller carries on, offers the joined words', () => {
+    const h = harness();
+    h.run(1000, -45);
+    h.run(1200, -22);
+    h.engine.final('I want to book a cleaning for', { signal: 'speech_final', at: 0, confidence: 0.9 });
+    expect(h.log.at(-1)).toMatch(/^tentative:I want to book a cleaning for@/);
+    h.run(500, -45);
+    h.run(300, -22);
+    h.engine.interim('my daughter', 0.9);                 // carried on
+    expect(h.log.at(-1)).toMatch(/^cancel@/);
+    h.run(500, -22);
+    h.engine.final('my daughter on Friday.', { signal: 'speech_final', at: 0, confidence: 0.9 });
+    expect(h.log.at(-1)).toMatch(/^tentative:I want to book a cleaning for my daughter on Friday\.@/);
+    h.run(1500, -45);
+    const tail = h.log.slice(-2).join(' ');
+    expect(tail).toMatch(/commit:I want to book a cleaning for my daughter on Friday\./);
+    expect(h.log.filter(l => l.startsWith('cancel@'))).toHaveLength(1);
+  });
+
+  it('offers nothing while the agent is talking', () => {
+    const h = harness();
+    h.run(1000, -45);
+    Object.assign(h.agent, { busy: true, playing: false });
+    h.engine.final('okay', { signal: 'speech_final', at: 0, confidence: 0.9 });
+    expect(h.log.some(l => l.startsWith('tentative:'))).toBe(false);
   });
 });

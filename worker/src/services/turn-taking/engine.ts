@@ -24,6 +24,8 @@ export interface EngineHost {
   stop(cause: string, heard?: string): void;   // drop the reply for good
   commit(text: string, end?: EndInfo): void;   // the caller's turn is complete
   finalize?(): void;             // ask the STT for its final words now (the caller went quiet)
+  tentative?(text: string, end?: EndInfo): void;   // a turn is being held: a reply may start on these words, unheard
+  tentativeCancel?(): void;      // ...the caller carried on: that reply is void
 }
 
 export interface EngineOptions {
@@ -270,7 +272,10 @@ export class TurnTakingEngine {
     if (!text.trim()) return;
     const now = this.opts.now();
     if (!this.host.agentPlaying()) { this.interimAt = now; this.finalizeAsked = false; }
-    if (this.pending && (conf === undefined || conf >= 0.5) && !this.isEcho(text) && !isBackchannelLow(text, this.opts.lang)) this.openInterimAt = now;
+    if (this.pending && (conf === undefined || conf >= 0.5) && !this.isEcho(text) && !isBackchannelLow(text, this.opts.lang)) {
+      this.openInterimAt = now;
+      this.cancelTentative();   // the caller carried on: the words will change
+    }
     if (this.paused) {
       this.paused.lastWordsAt = now;
       if (this.confirms(text, conf, false)) this.confirm('confirmed', text);
@@ -299,6 +304,7 @@ export class TurnTakingEngine {
       if (!ok) return;   // noise, a backchannel, someone else
     }
     // The caller has the floor: how long to wait for more.
+    if (this.pending) this.cancelTentative();
     this.pending = join(this.pending, t);
     this.pendingEnd = end;
     const verdict = !this.host.agentBusy() && isDiscourseOnly(this.pending, this.opts.lang) ? 'incomplete'
@@ -306,6 +312,8 @@ export class TurnTakingEngine {
     const noisy = (this.snrDb ?? 99) < 12;
     this.holdStartedAt = now;
     this.holdUntil = now + HOLD_MS[verdict] + (verdict === 'complete' ? 0 : (noisy ? NOISY_EXTRA_MS : 0) + (this.opts.patient ? PATIENT_EXTRA_MS : 0));
+    // The reply can start on these words while the hold runs (the relay plays it only if the hold ends on them).
+    if (!this.host.agentBusy()) { this.tentativeOut = true; this.host.tentative?.(this.pending, end); }
   }
 
   private finalizeTick(now: number) {
@@ -321,6 +329,9 @@ export class TurnTakingEngine {
     this.host.finalize();
   }
 
+  private tentativeOut = false;
+  private cancelTentative() { if (this.tentativeOut) { this.tentativeOut = false; this.host.tentativeCancel?.(); } }
+
   private holdTick(now: number) {
     if (!this.pending || !this.holdUntil) return;
     // Waits never stack past MAX_QUIET_WAIT_MS of the caller being quiet (a 3–4 s silence is worse than early).
@@ -333,6 +344,7 @@ export class TurnTakingEngine {
       }
     }
     const [text, end] = [this.pending, this.pendingEnd];
+    this.tentativeOut = false;   // the commit itself adopts or replaces it
     this.pending = '';
     this.pendingEnd = undefined;
     this.holdUntil = 0;
