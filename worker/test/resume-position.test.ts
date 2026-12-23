@@ -29,7 +29,7 @@ function midSentence() {
     const first = sent.find(m => m.event === 'media');
     return first ? Buffer.from(first.media.payload, 'base64')[0]! * 20 : SECONDS * 1000;
   };
-  return { pauseAfter };
+  return { pauseAfter, relay };
 }
 
 afterEach(() => { vi.useRealTimers(); });
@@ -47,5 +47,25 @@ describe('a reply paused and resumed more than once', () => {
       expect(from).toBeLessThanOrEqual(at + ms);
       at = from;
     }
+  });
+});
+
+describe('a reply cut off mid-sentence', () => {
+  it('records the words the caller had heard, not the whole sentence or nothing', () => {
+    const { relay } = midSentence();
+    const turn = relay.active;
+    vi.advanceTimersByTime(2000);   // half of the 4 s sentence
+    relay.bargeIn('confirmed', 'sorry');
+    expect(relay.heardText(turn)).toBe('Hello, thank');
+  });
+
+  it('counts from the pause when the caller cuts in while the reply is paused', () => {
+    const { relay } = midSentence();
+    const turn = relay.active;
+    vi.advanceTimersByTime(2000);
+    relay.pausePlayback();
+    vi.advanceTimersByTime(1000);
+    relay.bargeIn('confirmed', 'sorry');
+    expect(relay.heardText(turn)).toBe('Hello, thank');
   });
 });

@@ -384,7 +384,8 @@ export class TurnTakingEngine {
     this.callerSamples = [];
     if (this.mainSpeaker === undefined) this.mainSpeaker = this.pendingSpeaker;
     this.pendingSpeaker = undefined;
-    this.host.commit(text, end);
+    const quietMs = now - this.lastNearVoiceAt;
+    this.host.commit(text, end && quietMs < 10_000 ? { ...end, quietMs } : end);
   }
 
   /** Numbers for the turn just finished; resets the counters. */
