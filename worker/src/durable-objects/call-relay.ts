@@ -445,8 +445,10 @@ export class CallRelay extends DurableObject<Env> {
       // reply recorded as cut off where the caller stopped hearing it.
       stop: (cause, heard) => this.bargeIn(cause, heard),
       commit: (text, end) => this.startCallerTurn(text, end),
+      finalize: () => this.stt?.finalize?.(),
     }, {
       lang: this.voice.language,
+      earlyFinalize: this.env.ENGINE_EARLY_FINALIZE !== '0',
       level: this.tuning.interruption,
       patient: this.tuning.endpointing === 'patient',
       now: () => Date.now(),
