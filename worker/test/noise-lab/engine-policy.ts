@@ -7,7 +7,7 @@ import { TurnTakingEngine, wordBoundaryMs } from '../../src/services/turn-taking
 import type { InterruptionLevel, VoiceLanguage } from '../../src/services/voice-language';
 import type { Policy, PolicyIO } from './sim';
 
-export interface EngineConfig { stt: 'deepgram' | 'sarvam' | 'flux'; lang: VoiceLanguage; level?: InterruptionLevel; patient?: boolean; earlyFinalize?: boolean }
+export interface EngineConfig { stt: 'deepgram' | 'sarvam' | 'flux'; lang: VoiceLanguage; level?: InterruptionLevel; patient?: boolean; earlyFinalize?: boolean; speakerLock?: boolean }
 
 export function enginePolicy(cfg: EngineConfig): Policy {
   let io!: PolicyIO;
@@ -36,12 +36,12 @@ export function enginePolicy(cfg: EngineConfig): Policy {
         },
         commit: (text) => { const u = [carry, text].filter(Boolean).join(' '); carry = ''; lastCommitted = u; io.commit(u); },
         finalize: () => stt?.finalize?.(),
-      }, { lang: cfg.lang, level: cfg.level, patient: cfg.patient, earlyFinalize: cfg.earlyFinalize ?? true, now: () => io.now() });
+      }, { lang: cfg.lang, level: cfg.level, patient: cfg.patient, speakerLock: cfg.speakerLock, earlyFinalize: cfg.earlyFinalize ?? true, now: () => io.now() });
       const real = globalThis.fetch;
       globalThis.fetch = io.fetch;
       try {
         // minConfidence 0: the engine weighs confidence against the acoustics itself.
-        const common = { apiKey: 'lab', minConfidence: 0, onInterim: (t: string, c?: number) => engine.interim(t, c), incompleteHoldMs: 0 };
+        const common = { apiKey: 'lab', minConfidence: 0, onInterim: (t: string, c?: number, s?: number) => engine.interim(t, c, s), incompleteHoldMs: 0, diarize: !!cfg.speakerLock };
         const onFinal = (t: string, end?: Parameters<TurnTakingEngine['final']>[1]) => engine.final(t, end);
         stt = cfg.stt === 'flux' ? await createDeepgramFluxSTT({ ...common, model: 'flux-general-en' }, onFinal)
           : cfg.stt === 'sarvam' ? await createSarvamSTT({ ...common, language: cfg.lang }, onFinal)

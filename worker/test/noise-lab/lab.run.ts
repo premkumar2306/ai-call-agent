@@ -34,12 +34,15 @@ const SARVAM = process.env.NOISE_LAB_SARVAM === '1';
 const TRIALS = Number(process.env.NOISE_LAB_TRIALS ?? 4);
 const OUT = join(dirname(fileURLToPath(import.meta.url)), 'report');
 
-interface PolicySpec { id: string; lang: Lang; stt: 'deepgram' | 'sarvam'; make: () => Policy; realOnly?: boolean }
+export interface PolicySpec { id: string; lang: Lang; stt: 'deepgram' | 'sarvam'; make: () => Policy; realOnly?: boolean }
 export const POLICIES: PolicySpec[] = [
   { id: 'today-us', lang: 'en', stt: 'deepgram', make: () => baselinePolicy({ stt: 'deepgram', level: 'normal', endpointing: 'normal', lang: 'en' }) },
   { id: 'today-in', lang: 'en-in', stt: 'deepgram', make: () => baselinePolicy({ stt: 'deepgram', level: 'low', endpointing: 'patient', lang: 'en' }) },
   { id: 'engine-in', lang: 'en-in', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en', level: 'low', patient: true }) },
   { id: 'engine-us', lang: 'en', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en' }) },
+  // Speaker lock: Deepgram speaker labels (emulated, diarErr wrong), only the main caller cuts the agent off.
+  { id: 'engine-in-spk', lang: 'en-in', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en', level: 'low', patient: true, speakerLock: true }) },
+  { id: 'engine-us-spk', lang: 'en', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en', speakerLock: true }) },
   // Without the early Finalize (the engine as deployed before it), for comparison.
   { id: 'engine-us-nofin', lang: 'en', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en', earlyFinalize: false }) },
   { id: 'engine-in-nofin', lang: 'en-in', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en', level: 'low', patient: true, earlyFinalize: false }) },

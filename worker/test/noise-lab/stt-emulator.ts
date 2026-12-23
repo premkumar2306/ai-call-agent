@@ -44,6 +44,8 @@ export interface EmuParams {
   /** Deepgram on a speech-like bed: P(no speech_final, UtteranceEnd closes) = sigmoid((vadBusyMidDb - SNR) / vadBusySlopeDb). */
   vadBusyMidDb: number;
   vadBusySlopeDb: number;
+  /** Speaker labels (diarize=true): share of words given a wrong speaker. Real 8 kHz diarization accuracy is unmeasured. */
+  diarErr: number;
 }
 
 /** Fitted to the real Deepgram nova-3 run (calibration-real.json, hospital babble 5 and 20 dB): see
@@ -56,6 +58,7 @@ export const DEFAULT_EMU: EmuParams = {
   transientVad: 0.5, transientWord: 0.02,
   latencyMs: 110, latencyJitterMs: 300,
   endpointLagMs: 1500, utteranceEndJitterMs: 250, vadBusyMidDb: 13.2, vadBusySlopeDb: 5.4,
+  diarErr: 0.1,
 };
 
 const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
@@ -65,7 +68,7 @@ const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
 const WRONG = ['the', 'a', 'and', 'to', 'it', 'that', 'in', 'is', 'you', 'on'];
 const HALLUC = ['uh', 'hey', 'the', 'yeah', 'no', 'oh', 'hi', 'hmm', 'okay'];
 
-interface Token { w: string; start: number; end: number; conf: number; src: 'caller' | 'noise' | 'echo' | 'halluc'; visibleAt: number }
+interface Token { w: string; start: number; end: number; conf: number; src: 'caller' | 'noise' | 'echo' | 'halluc'; visibleAt: number; /** Who said it: 0 the caller, 1 the person beside them, 2–4 background talkers, 5 the agent's echo. */ spk: number }
 
 /** A fake WebSocket the adapters accept: addEventListener('message'|'close'|'error'), send, close. */
 class FakeWs {
@@ -103,7 +106,7 @@ export abstract class Emulator {
       const rest = w.relDb < -0.1 ? db(Math.sqrt(Math.max(1e-6, 1 - 10 ** (w.relDb / 10)))) : -10;
       const tmr = w.relDb - rest;
       if (this.r() < sigmoid((tmr - this.p.tmrMidDb) / 2) * this.p.spuriousScale) {
-        this.tokens.push({ w: w.w, start: s, end: e, conf: clamp(0.3 + 0.4 * sigmoid(tmr / 3) + (this.r() - 0.5) * 0.15, 0.05, 0.95), src: 'noise', visibleAt: e + this.lat() });
+        this.tokens.push({ w: w.w, start: s, end: e, conf: clamp(0.3 + 0.4 * sigmoid(tmr / 3) + (this.r() - 0.5) * 0.15, 0.05, 0.95), src: 'noise', visibleAt: e + this.lat(), spk: 2 + Math.floor(this.r() * 3) });
       }
     }
     if (nDb > -45) for (const t of sim.cfg.bed.transients) {
@@ -112,7 +115,7 @@ export abstract class Emulator {
       if (this.r() < this.p.transientVad) this.vadStarts.push(s + 0.08);
       if (this.r() < this.p.transientWord * this.p.spuriousScale) {
         const e = Math.min(t.end - off, s + 0.35);
-        this.tokens.push({ w: HALLUC[Math.floor(this.r() * HALLUC.length)]!, start: s, end: e, conf: 0.25 + this.r() * 0.35, src: 'halluc', visibleAt: e + this.lat() });
+        this.tokens.push({ w: HALLUC[Math.floor(this.r() * HALLUC.length)]!, start: s, end: e, conf: 0.25 + this.r() * 0.35, src: 'halluc', visibleAt: e + this.lat(), spk: Math.floor(this.r() * 6) });
       }
     }
   }
@@ -136,13 +139,13 @@ export abstract class Emulator {
 
   addUtterance(u: Scheduled) {
     this.vadStarts.push(u.start + 0.12 + 0.05);   // VAD fires on any voice near the phone
-    for (const w of u.clip.words) this.pendingCaller.push({ w: w.w, start: u.start + w.start, end: u.start + w.end });
+    for (const w of u.clip.words) this.pendingCaller.push({ w: w.w, start: u.start + w.start, end: u.start + w.end, spk: u.label === 'other_person' ? 1 : 0 });
   }
   protected callerTalking(t: number): boolean { return this.pendingCaller.some(w => w.start < t); }
   /** English-only recognition renders Hindi background speech as short English words. */
   protected englishOnly = false;
   /** Caller words whose outcome is drawn once their audio has been mixed (their SNR is known then). */
-  private pendingCaller: { w: string; start: number; end: number }[] = [];
+  private pendingCaller: { w: string; start: number; end: number; spk: number }[] = [];
 
   agentSpeaks(clip: Clip, at: number, _gain: number) { this.agentResumes(clip, 0, at, _gain); }
   agentResumes(clip: Clip, fromSample: number, at: number, _gain: number) {
@@ -161,14 +164,14 @@ export abstract class Emulator {
       const u = this.r();
       if (u < pErr * this.p.deleteShare) return false;                         // deleted
       const wrong = u < pErr;
-      this.tokens.push({ w: wrong ? WRONG[Math.floor(this.r() * WRONG.length)]! : w.w, start: w.start, end: w.end, conf: wrong ? conf * this.p.wrongConf : conf, src: 'caller', visibleAt: t + this.lat() });
+      this.tokens.push({ w: wrong ? WRONG[Math.floor(this.r() * WRONG.length)]! : w.w, start: w.start, end: w.end, conf: wrong ? conf * this.p.wrongConf : conf, src: 'caller', visibleAt: t + this.lat(), spk: w.spk });
       return false;
     });
     this.echoWords = this.echoWords.filter(w => {
       if (w.end > t) return true;
       const s = this.snr(w.start, w.end, 'echo');
       if (this.r() < sigmoid((s - this.p.echoMidDb) / 2.5) * this.p.echoScale) {
-        this.tokens.push({ w: w.w.replace(/[.,?!]/g, ''), start: w.start, end: w.end, conf: 0.55 + this.r() * 0.3, src: 'echo', visibleAt: t + this.lat() });
+        this.tokens.push({ w: w.w.replace(/[.,?!]/g, ''), start: w.start, end: w.end, conf: 0.55 + this.r() * 0.3, src: 'echo', visibleAt: t + this.lat(), spk: 5 });
       }
       return false;
     });
@@ -189,8 +192,18 @@ export class DeepgramEmulator extends Emulator {
   private utteranceEndAt = -1;
   private vadSent = new Set<number>();
 
+  private diarize = false;
+  /** Its own random stream: labels must not shift the rest of the call, so runs with and without them are the same call. */
+  private rd = rng(this.sim.cfg.seed * 131 + 11);
+  /** Words as Deepgram sends them with diarize=true: a speaker per word, wrong for a share diarErr of them. */
+  private words(toks: Token[]) {
+    if (!this.diarize) return undefined;
+    return toks.map(k => ({ word: k.w, start: k.start, end: k.end, confidence: k.conf, speaker: this.rd() < this.p.diarErr ? (k.spk + 1 + Math.floor(this.rd() * 5)) % 6 : k.spk }));
+  }
+
   protected onOpen(url: string) {
     const q = new URL(url).searchParams;
+    this.diarize = q.get('diarize') === 'true';
     this.endpointing = Number(q.get('endpointing') ?? 250) / 1000;
     if (q.get('language') === 'en') for (const k of this.tokens) if (k.src !== 'caller' && /[^\x00-\x7f]/.test(k.w)) k.w = WRONG[Math.floor(this.r() * WRONG.length)]!;
   }
@@ -218,7 +231,7 @@ export class DeepgramEmulator extends Emulator {
     this.ws.emit({
       type: 'Results', is_final: true, speech_final: speechFinal, ...(fromFinalize ? { from_finalize: true } : {}),
       start: o.start, duration: Math.max(0.02, o.lastEnd - o.start),
-      channel: { alternatives: [{ transcript: this.text(toks), confidence: this.conf(toks) }] },
+      channel: { alternatives: [{ transcript: this.text(toks), confidence: this.conf(toks), ...(this.diarize ? { words: this.words(toks) } : {}) }] },
     });
     o.isFinalSent = true;
   }
@@ -254,7 +267,7 @@ export class DeepgramEmulator extends Emulator {
       const text = this.text(o.toks);
       if (text !== o.lastText) {
         o.lastText = text;
-        this.ws.emit({ type: 'Results', is_final: false, speech_final: false, start: o.start, duration: Math.max(0.02, t - this.p.latencyMs / 1000 - o.start), channel: { alternatives: [{ transcript: text, confidence: this.conf(o.toks) }] } });
+        this.ws.emit({ type: 'Results', is_final: false, speech_final: false, start: o.start, duration: Math.max(0.02, t - this.p.latencyMs / 1000 - o.start), channel: { alternatives: [{ transcript: text, confidence: this.conf(o.toks), ...(this.diarize ? { words: this.words(o.toks) } : {}) }] } });
       }
     }
     // Endpointing: nothing new for `endpointing` after the last word (and none still to be revealed).
