@@ -40,6 +40,9 @@ export const POLICIES: PolicySpec[] = [
   { id: 'today-in', lang: 'en-in', stt: 'deepgram', make: () => baselinePolicy({ stt: 'deepgram', level: 'low', endpointing: 'patient', lang: 'en' }) },
   { id: 'engine-in', lang: 'en-in', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en', level: 'low', patient: true }) },
   { id: 'engine-us', lang: 'en', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en' }) },
+  // Without the early Finalize (the engine as deployed before it), for comparison.
+  { id: 'engine-us-nofin', lang: 'en', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en', earlyFinalize: false }) },
+  { id: 'engine-in-nofin', lang: 'en-in', stt: 'deepgram', make: () => enginePolicy({ stt: 'deepgram', lang: 'en', level: 'low', patient: true, earlyFinalize: false }) },
   { id: 'today-sarvam', lang: 'hi', stt: 'sarvam', make: () => baselinePolicy({ stt: 'sarvam', level: 'low', endpointing: 'patient', lang: 'hi-en' }) },
   // Flux isn't emulated: --real --flux only.
   { id: 'today-flux', lang: 'en', stt: 'deepgram', realOnly: true, make: () => baselinePolicy({ stt: 'flux', level: 'normal', endpointing: 'normal', lang: 'en' }) },
@@ -57,7 +60,7 @@ function selected(): PolicySpec[] {
   return POLICIES.filter(p => ['today-in', 'engine-in', 'engine-us'].includes(p.id));
 }
 
-interface Condition { bed: BedName; snr: number; trials: number; target?: boolean }
+export interface Condition { bed: BedName; snr: number; trials: number; target?: boolean }
 const CONDITIONS: Condition[] = REAL
   // Real time and billed: the target condition plus a quiet-room reference.
   ? [{ bed: 'hospital', snr: 5, trials: TRIALS, target: true }, { bed: 'hospital', snr: 20, trials: Math.max(1, TRIALS >> 1) }]
@@ -76,7 +79,7 @@ const BED_SECONDS = 90;
 const keys = REAL ? loadKeys() : {};
 let audioSeconds = 0;
 
-async function runOne(p: PolicySpec, c: Condition, scenario: ScenarioName, trial: number, spuriousScale: number): Promise<{ outcome: Outcome; cal: CalibrationSample }> {
+export async function runOne(p: PolicySpec, c: Condition, scenario: ScenarioName, trial: number, spuriousScale: number): Promise<{ outcome: Outcome; cal: CalibrationSample }> {
   const seed = 1000 * trial + SCENARIOS.indexOf(scenario) * 17 + c.snr;
   const r = rng(seed);
   const pick = <T>(xs: T[]) => xs[Math.floor(r() * xs.length)]!;
@@ -99,7 +102,12 @@ async function runOne(p: PolicySpec, c: Condition, scenario: ScenarioName, trial
     }
     const ev = await sim.run();
     audioSeconds += script.seconds;
-    return { outcome: score(scenario, sim, ev, script), cal: calibrate(sim.tap, sim.utts, script.seconds) };
+    const outcome = score(scenario, sim, ev, script);
+    if (process.env.NOISE_LAB_TRACE) Object.assign(outcome, { events: [
+      ...sim.utts.map(u => ({ t: Math.round(u.start * 1000), s: `utt ${u.label} "${u.text.slice(0, 40)}" until ${Math.round(u.vEnd * 1000)}` })),
+      ...ev.filter(e => e.kind !== 'caller_start' && e.kind !== 'caller_end').map(e => ({ t: Math.round(e.t), s: `${e.kind}${e.audible === false ? ' (silent)' : ''} ${e.label ?? ''} ${(e.text ?? '').slice(0, 50)}` })),
+    ].sort((x, y) => x.t - y.t).map(x => `${x.t} ${x.s}`) });
+    return { outcome, cal: calibrate(sim.tap, sim.utts, script.seconds) };
   } finally {
     if (!REAL) vi.useRealTimers();
   }
