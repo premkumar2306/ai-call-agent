@@ -2089,7 +2089,10 @@ async function engineSpeculativeScenario(mocks) {
   mocks.faults.ttsDelayMs = 150;
   const clean = ['Tell me about your services please.'];
   const cont = ['I want to book an appointment', 'for tomorrow morning at ten.'];
+  // What the Worker did with the early reply (adopted / discarded and why), so a slow run and an unused reply can be told apart.
+  const specLog = () => readFileSync(join(STATE, 'wrangler.log'), 'utf8').replace(/\x1b\[[0-9;]*m/g, '').split('\n').filter(l => /\[spec\]/.test(l)).map(l => l.trim().slice(0, 80));
   const run = async (on, lines) => {
+    const seen = specLog().length;
     await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, turn_taking: 'engine', speculative_start: on });
     const r = {};
     const call = await placeCall(mocks, {
@@ -2111,6 +2114,7 @@ async function engineSpeculativeScenario(mocks) {
     const tr = sql(`SELECT turns FROM transcripts WHERE call_sid = '${call.callSid}'`);
     r.turns = td.turns ?? [];
     r.history = tr[0] ? JSON.parse(tr[0].turns) : [];
+    r.spec = specLog().slice(seen);
     return r;
   };
   try {
@@ -2118,6 +2122,9 @@ async function engineSpeculativeScenario(mocks) {
     const offCont = await run(false, cont), onCont = await run(true, cont);
     const sent = r => r.turns[0]?.t_first_sent;
     console.log(`  SIMULATOR speech_end → first_sent (LLM 400 ms, TTS 150 ms, engine hold): clean off ${sent(offClean)} ms, on ${sent(onClean)} ms; carries on: off ${sent(offCont)} ms, on ${sent(onCont)} ms`);
+    const stamps = r => { const x = r.turns[0] ?? {}; return `final ${x.t_final} phrase ${x.t_first_phrase} tts ${x.t_first_tts} sent ${x.t_first_sent}; ${r.spec.join(' | ') || 'no early reply'}`; };
+    console.log(`  timeline: clean off [${stamps(offClean)}]; clean on [${stamps(onClean)}]; carries on [${stamps(onCont)}]`);
+    check(n, 'on, caller finishes cleanly: the early reply is the one that plays', onClean.spec.length === 1 && /adopted/.test(onClean.spec[0]) && offClean.spec.length === 0, `on: ${onClean.spec.join(' | ') || 'none'}; off: ${offClean.spec.join(' | ') || 'none'}`);
     check(n, 'off: one model call and one turn', offClean.llmCalls === 1 && offClean.turns.length === 1, `${offClean.llmCalls} call(s), ${offClean.turns.length} turn(s)`);
     check(n, 'on, caller finishes cleanly: still one model call, one turn, one reply', onClean.llmCalls === 1 && onClean.turns.length === 1 && onClean.history.filter(t => t.role === 'assistant').length === offClean.history.filter(t => t.role === 'assistant').length, `${onClean.llmCalls} call(s), ${onClean.turns.length} turn(s)`);
     check(n, 'on, caller finishes cleanly: first audio comes earlier by about the engine\'s hold (150 ms for a finished sentence)', sent(offClean) - sent(onClean) >= 100, `off ${sent(offClean)} → on ${sent(onClean)}`);
