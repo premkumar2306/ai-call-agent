@@ -46,6 +46,25 @@ export default function WhatsAppSettings({ base, auth, sector, name }: { base: s
   const n = data.number;
   return (
     <>
+      <Card title="Getting started">
+        <ul className="checklist">
+          {[
+            { done: data.connected, title: 'Connect your number', detail: data.connected ? 'Connected.' : 'Send the Avery team the number you want to use. It must not already be on the WhatsApp app.' },
+            { done: !!(data.ready.confirmation && data.ready.reminder), title: 'Messages approved by Meta', detail: data.ready.confirmation && data.ready.reminder ? 'Approved.' : 'The Avery team sends these to Meta for you.' },
+            { done: data.settings.reminders || data.settings.missedCallFollowup || data.settings.calendarConfirmation, title: 'Choose your automatic messages', detail: 'Use the switches below.' },
+          ].map(s => (
+            <li key={s.title}>
+              <span className={`check${s.done ? ' done' : ''}`} aria-hidden="true">✓</span>
+              <div className="what">{s.title}<span>{s.detail}</span></div>
+              {s.done ? <Badge tone="success">Done</Badge> : <Badge>To do</Badge>}
+            </li>
+          ))}
+        </ul>
+        {data.connected && n?.displayPhoneNumber && (
+          <p className="small"><a href={`https://wa.me/${n.displayPhoneNumber.replace(/\D/g, '')}?text=Hi`} target="_blank" rel="noreferrer">Try it: send “Hi” to your number ↗</a></p>
+        )}
+      </Card>
+
       <Card title="Your WhatsApp number" description="Customers can chat with your assistant on WhatsApp: the same services, hours and bookings as on calls.">
         {data.connected && n ? (
           <ul className="checklist">
