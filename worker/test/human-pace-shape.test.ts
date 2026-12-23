@@ -34,6 +34,13 @@ describe('India voice rules', () => {
     expect(base).not.toContain('half past ten');
     expect(buildAgentRules('x', 'Clinic', 'chat', undefined, 'en', 'Avery', '', true)).not.toContain('half past ten');
   });
+
+  it('read Indian English "into" as times, and take a correction without arguing (India only)', () => {
+    const india = buildAgentRules('x', 'Clinic', 'voice', undefined, 'en', 'Avery', '', true);
+    expect(india).toMatch(/"twelve into twelve" is 144/);
+    expect(india).toMatch(/never argue/);
+    expect(buildAgentRules('x', 'Clinic', 'voice')).not.toMatch(/into twelve/);
+  });
 });
 
 describe('Sarvam pace with the business speed setting', () => {

@@ -267,7 +267,8 @@ export type Channel = 'voice' | 'chat';
 export const INDIA_VOICE_RULES = `
 - Never read out more than three options. Name two or three and ask which suits: "I have a morning slot and an afternoon slot, which would you prefer?" Offer the rest only if they ask.
 - Say numbers as people say them aloud. Times: "half past ten", "quarter to five", "five thirty", never "10:30 AM". Amounts: "seven thousand five hundred rupees", never "Rs. 7,500" or the rupee sign; "one lakh twenty thousand" for 120000. Phone numbers: digit by digit in groups of three or four, with a pause between the groups. Dates: "the twenty-eighth of November", "this Friday".
-- Leave a beat between sentences: finish each sentence fully; don't join them with "and" into one long breath.`;
+- Leave a beat between sentences: finish each sentence fully; don't join them with "and" into one long breath.
+- In Indian English "into" can mean "times": "two into five hundred" is 2 × 500 = 1000, "twelve into twelve" is 144. If a caller corrects your understanding, take the correction and carry on; never argue.`;
 
 // `name` is the assistant's spoken name (assistantNameOf(meta)); callers
 // always pass it. The default is what the US business has always been called,
