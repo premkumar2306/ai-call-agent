@@ -1012,6 +1012,45 @@ async function engineScenario(mocks) {
   }
 }
 
+// Noises with no words, twice in one sentence, on the engine: each time the reply carries on from where it stopped.
+// What is left to hear may only grow by the step back to a word boundary (300 ms); a jump back makes the caller hear
+// the same words again, and with steady noise the reply never ends (a real call, December 2026).
+async function engineRepeatedNoiseScenario(mocks) {
+  const sc = SCENARIOS.find(x => x.key === 'us_twilio');
+  const n = 'repeated noise';
+  console.log('\n▶ Turn-taking engine: noises pause one sentence twice');
+  await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, turn_taking: 'engine' });
+  const steps = [];
+  mocks.faults.msPerWord = 350;   // real pace: at the suite's usual speed a sentence is over before a second noise
+  try {
+    await placeCall(mocks, {
+      carrier: 'twilio', number: sc.number, from: sc.from,
+      drive: async ({ call, quiet, voice, remainingMs }) => {
+        const t = Date.now();
+        await mocks.say('Tell me about your services please.');
+        for (let i = 0; i < 160 && remainingMs() < 1500; i++) await sleep(25);
+        for (const wait of [1200, 450]) {
+          await sleep(wait);
+          const cleared = call.cleared, left = remainingMs(), at = Date.now();
+          voice(-22);
+          for (let i = 0; i < 60 && call.cleared === cleared; i++) await sleep(20);
+          const played = (call.clearTimes[cleared] ?? NaN) - at;
+          voice(undefined);
+          for (let i = 0; i < 150 && remainingMs() === 0; i++) await sleep(10);
+          const back = Date.now();
+          await sleep(250);   // the rest of the reply arrives as a burst of frames
+          steps.push(Math.round(remainingMs() + (Date.now() - back) - (left - played)));
+        }
+        await quiet(t);
+      },
+    });
+    check(n, 'the reply carries on after each noise and never jumps back', steps.length === 2 && steps.every(ms => ms >= -300 && ms <= 450), `stepped back ${steps.join(', ')} ms`);
+  } finally {
+    mocks.faults.msPerWord = 0;
+    await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL });
+  }
+}
+
 // A Sarvam (Hindi) business on the turn-taking engine: the call uses Sarvam's realtime socket, which streams
 // the carrier's µ-law as it arrives and reports partial words, and the engine answers and yields as on Deepgram.
 async function sarvamEngineScenario(mocks) {
@@ -2276,6 +2315,7 @@ try {
   if (!only || 'barge'.includes(only) || 'backchannel'.includes(only)) await onLegacy('us_twilio', () => backchannelScenario(mocks));
   if (!only || 'barge'.includes(only) || 'stop'.includes(only)) await onLegacy('us_twilio', () => stopWordScenario(mocks));
   if (!only || 'engine'.includes(only)) await engineScenario(mocks);
+  if (!only || 'engine repeated noise'.includes(only)) await engineRepeatedNoiseScenario(mocks);
   if (!only || 'engine'.includes(only) || 'sarvam-realtime'.includes(only)) await sarvamEngineScenario(mocks);
   if (!only || 'speculative'.includes(only)) await speculativeScenario(mocks);
   if (!only || 'speculative'.includes(only)) await engineSpeculativeScenario(mocks);

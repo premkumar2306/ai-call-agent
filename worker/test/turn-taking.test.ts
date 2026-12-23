@@ -165,6 +165,8 @@ describe('booking questions for engine businesses', () => {
     expect(legacy).toContain('and the reason for the visit — in one short question');
     expect(engine).not.toContain('in one short question');
     expect(engine).toContain('Ask for ONE thing per reply');
+    // No other rule may ask for the reason again (the safety section did, and it says it overrides the rest).
+    expect(engine).not.toMatch(/ask (only )?for a (short )?reason for the visit/i);
     expect(buildAgentRules('c', 'Clinic', 'chat', VERTICALS.clinic, 'en', 'Mogi', '', true, true)).toContain('in one short question');
   });
 });

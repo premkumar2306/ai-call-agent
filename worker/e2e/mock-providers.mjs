@@ -29,7 +29,7 @@ export async function startMocks({ port = 0 } = {}) {
   const stuck = new Set();
   // Faults a scenario switches on: refuse the next N speech-socket upgrades, fail the next N
   // voice requests, slow every model reply.
-  const faults = { sttRefuse: 0, ttsFail: 0, llmDelayMs: 0, ttsDelayMs: 0 };
+  const faults = { sttRefuse: 0, ttsFail: 0, llmDelayMs: 0, ttsDelayMs: 0, msPerWord: 0 };
   // Plivo account contents for GET Number/ and Application/:id/ (set by the run).
   const plivo = { numbers: [], apps: {} };
 
@@ -59,7 +59,7 @@ export async function startMocks({ port = 0 } = {}) {
         if (faults.ttsFail > 0) { faults.ttsFail--; log.other.push({ host, path, failed: true }); return json(res, 503, { error: 'unavailable' }); }
         if (faults.ttsDelayMs) await sleep(faults.ttsDelayMs);
         log.tts.push({ provider: 'cartesia', text: b.transcript, format: b.output_format, speed: b.generation_config?.speed, at: Date.now() });
-        return audioResponse(res, b.transcript);
+        return audioResponse(res, b.transcript, faults.msPerWord || MS_PER_WORD);
       }
       if (host === 'api.sarvam.ai' && path === '/text-to-speech/stream') {
         const b = JSON.parse(body);
@@ -416,10 +416,12 @@ function razorpay(method, path, body, auth, res, log) {
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
+// Far quicker than real speech (about 350), to keep the suite short; `faults.msPerWord` sets a real pace where a
+// scenario needs sentences of real length.
 const MS_PER_WORD = 60;
-function audioResponse(res, text) {
-  // Raw µ-law 8 kHz, roughly as long as the words would take to say.
-  const bytes = Math.max(1600, String(text).split(/\s+/).length * 8 * MS_PER_WORD);
+function audioResponse(res, text, msPerWord = MS_PER_WORD) {
+  // Raw µ-law 8 kHz.
+  const bytes = Math.max(1600, String(text).split(/\s+/).length * 8 * msPerWord);
   res.writeHead(200, { 'content-type': 'application/octet-stream' });
   const buf = Buffer.alloc(bytes);
   for (let i = 0; i < bytes; i++) buf[i] = i % 16 < 8 ? 0x7f : 0xff;   // a quiet buzz, not silence
