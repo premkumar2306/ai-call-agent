@@ -20,6 +20,8 @@ interface Voice {
   endpointing?: 'patient' | 'normal';
   noiseCancellation?: boolean;
   turnTaking?: 'legacy' | 'engine';
+  ducking?: boolean;
+  speculativeStart?: boolean;
 }
 
 const LANGUAGES = [
@@ -73,6 +75,8 @@ export default function VoiceSettings({ base, auth, sectors }: Props) {
           endpointing: voice.endpointing,
           noise_cancellation: voice.noiseCancellation,
           turn_taking: voice.turnTaking ?? 'engine',
+          ducking: voice.ducking,
+          speculative_start: voice.speculativeStart,
         }),
       });
       const json = await res.json();
@@ -170,6 +174,21 @@ export default function VoiceSettings({ base, auth, sectors }: Props) {
           <select id="vs-turns" className="input" value={voice?.turnTaking ?? 'engine'} disabled={!voice} onChange={e => set({ turnTaking: e.target.value as Voice['turnTaking'] })}>
             <option value="engine">Standard (pauses when the caller cuts in, built for noisy rooms)</option>
             <option value="legacy">Previous behaviour</option>
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="vs-duck">When there's a sound while it talks</label>
+          <select id="vs-duck" className="input" value={voice?.ducking ? 'on' : 'off'} disabled={!voice || voice.turnTaking === 'legacy'} onChange={e => set({ ducking: e.target.value === 'on' })}>
+            <option value="off">Pause</option>
+            <option value="on">Lower its voice first</option>
+          </select>
+          {voice && <span className="help">Works with Standard turn-taking.</span>}
+        </div>
+        <div className="field">
+          <label htmlFor="vs-early">Start replies early</label>
+          <select id="vs-early" className="input" value={voice?.speculativeStart ? 'on' : 'off'} disabled={!voice} onChange={e => set({ speculativeStart: e.target.value === 'on' })}>
+            <option value="off">Off</option>
+            <option value="on">On (quicker replies, slightly higher AI cost)</option>
           </select>
         </div>
       </div>

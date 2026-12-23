@@ -34,6 +34,11 @@ export function linearToMulaw(sample: number): number {
   return ~(sign | (exponent << 4) | mantissa) & 0xff;
 }
 
+/** μ-law audio with a volume per millisecond from its start (1 = as it was). */
+export function withGain(mulaw: Uint8Array, gainAt: (ms: number) => number): Uint8Array {
+  return mulaw.map((b, i) => linearToMulaw(Math.round(mulawToLinear(b) * gainAt(i / 8))));
+}
+
 export function decodeMulaw(bytes: Uint8Array): Int16Array {
   const out = new Int16Array(bytes.length);
   for (let i = 0; i < bytes.length; i++) out[i] = DECODE[bytes[i]];

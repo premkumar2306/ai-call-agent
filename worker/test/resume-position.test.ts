@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CallRelay } from '../src/durable-objects/call-relay';
 import { TwilioAdapter } from '../src/telephony';
+import { mulawToLinear } from '../src/durable-objects/audio';
 import type { Env } from '../src/types';
 
 // A sentence paused by noise and resumed, several times over. The μ-law bytes carry their own position
@@ -67,5 +68,57 @@ describe('a reply cut off mid-sentence', () => {
     vi.advanceTimersByTime(1000);
     relay.bargeIn('confirmed', 'sorry');
     expect(relay.heardText(turn)).toBe('Hello, thank');
+  });
+});
+
+describe('ducking (sectors.ducking)', () => {
+  // A steady loud tone, so the volume the caller hears can be read off the wire.
+  const LOUD = 0x90;
+  const ducked = () => {
+    const { relay } = midSentence();
+    relay.ducking = true;
+    relay.playHead.chunk.audio = [new Uint8Array(8000 * SECONDS).fill(LOUD)];
+    const out: { event: string; level?: number; end?: number; ms?: number }[] = [];
+    relay.twWs.send = (m: string) => {
+      const j = JSON.parse(m);
+      if (j.event !== 'media') { out.push({ event: j.event }); return; }
+      const b = Buffer.from(j.media.payload, 'base64');
+      out.push({ event: 'media', ms: b.length / 8, level: mulawToLinear(b[1600] ?? b[b.length - 1]!) / mulawToLinear(LOUD), end: Math.abs(mulawToLinear(b[b.length - 1]!) / mulawToLinear(LOUD)) });
+    };
+    return { relay, out };
+  };
+
+  it('a sound lowers the voice, which fades out if nothing is decided', () => {
+    const { relay, out } = ducked();
+    vi.advanceTimersByTime(1000);
+    expect(relay.pausePlayback()).toBe(true);
+    expect(out[0]!.event).toBe('clear');
+    expect(out[1]).toMatchObject({ event: 'media', ms: 900 });
+    expect(out[1]!.level).toBeGreaterThan(0.25);
+    expect(out[1]!.level).toBeLessThan(0.35);
+    expect(out[1]!.end).toBeLessThan(0.02);
+  });
+
+  it('a cough: the voice comes back up where it is, with nothing repeated or skipped', () => {
+    const { relay, out } = ducked();
+    vi.advanceTimersByTime(1000);
+    relay.pausePlayback();
+    vi.advanceTimersByTime(500);
+    out.length = 0;
+    relay.resumePlayback();
+    expect(out.map(o => o.event)).toEqual(['clear', 'media', 'mark']);
+    expect(out[1]!.ms).toBe(SECONDS * 1000 - 1500);
+    expect(out[1]!.level).toBeCloseTo(1, 1);
+  });
+
+  it('after it faded out, it carries on from a word boundary near where it was last audible', () => {
+    const { relay, out } = ducked();
+    vi.advanceTimersByTime(1000);
+    relay.pausePlayback();
+    vi.advanceTimersByTime(1500);
+    out.length = 0;
+    relay.resumePlayback();
+    expect(out[1]!.ms).toBeGreaterThanOrEqual(SECONDS * 1000 - 1700);
+    expect(out[1]!.ms).toBeLessThanOrEqual(SECONDS * 1000 - 1400);
   });
 });

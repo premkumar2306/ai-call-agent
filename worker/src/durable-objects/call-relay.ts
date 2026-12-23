@@ -19,6 +19,7 @@ import { CallTerminator, VERIFY_MS } from '../telephony/terminator';
 import { bargeInDecision, fixPhoneNumbers, isBackchannel, isBackchannelLow, isDiscourseOnly, isEchoOf, type BargeDecision, type EndInfo, type Stt } from './stt-deepgram';
 import { TurnTimeline, saveTurnRows, timelineLog, toRow, MAX_HEARD, type HeardInfo, type TurnRowContext } from '../services/turn-timeline';
 import { LineLevel } from '../services/line-level';
+import { withGain } from './audio';
 import { TurnTakingEngine, mulawLevels, wordBoundaryMs } from '../services/turn-taking/engine';
 import { createStt, createTts, missingVoiceSecret, type TtsProvider } from './voice-providers';
 import { DEFAULT_VOICE, isDefaultTuning, isDefaultVoice, resolveTuning, resolveVoiceSettings, sttDiffers, voiceLines, PATIENT_ENDPOINTING_MS, type ResolvedTuning, type VoiceSettings } from '../services/voice-language';
@@ -139,6 +140,9 @@ export type EndReason = 'silence' | 'max_duration' | 'dead_media' | 'caller_hang
 // finished their turn (a pause mid-thought ended the utterance early): the
 // reply is withdrawn and their words are joined to what they say now.
 const CONTINUATION_MS = 2000;
+
+// Ducking: how low the voice goes, how long it carries on quietly before fading out, and the length of the ramps.
+const DUCK_GAIN = 0.3, DUCK_MS = 700, DUCK_FADE_MS = 200, DUCK_RAMP_MS = 60;
 
 // A transcript arriving this soon after our audio stopped can still be
 // that audio's echo.
@@ -281,7 +285,7 @@ export class CallRelay extends DurableObject<Env> {
   // The TurnTakingEngine (sectors.turn_taking = 'engine'); undefined = today's logic.
   private engine?: TurnTakingEngine;
   // Engine pause: the carrier buffer was cleared; what to re-send on resume, and audio held meanwhile.
-  private paused?: { replay: { chunk: SpokenChunk; bytes: Uint8Array; mark: boolean }[]; offsetMs: number; held: string[] };
+  private paused?: { replay: { chunk: SpokenChunk; bytes: Uint8Array; mark: boolean }[]; offsetMs: number; held: string[]; at: number };
   // The chunk the caller is hearing now, and when it started (for the pause position).
   private playHead?: { chunk: SpokenChunk; at: number };
   // The chunk whose audio is being streamed to the carrier now.
@@ -326,6 +330,8 @@ export class CallRelay extends DurableObject<Env> {
 
   // sectors.speculative_start for this business, and the reply currently running ahead of its hold.
   private speculative = false;
+  // sectors.ducking: a sound lowers the reply's volume instead of silencing it while the engine decides.
+  private ducking = false;
   private spec?: Speculation;
 
   private get ttsProvider(): TtsProvider {
@@ -475,8 +481,16 @@ export class CallRelay extends DurableObject<Env> {
     const offsetMs = replay[0]!.chunk === head.chunk ? Math.min(Date.now() - head.at, replay[0]!.bytes.length / 8) : 0;
     this.pendingMarks.clear();   // their marks echo back after the clear: ignored (not pending)
     this.sendToCarrier(this.telephony.clear());
-    this.paused = { replay, offsetMs, held: [] };
+    this.paused = { replay, offsetMs, held: [], at: Date.now() };
     this.lastAudioEndAt = Date.now();
+    if (this.ducking) {
+      // Lower the voice instead of going silent: carry on quietly, then fade out if nothing is decided by then.
+      const from = Math.round(offsetMs) * 8;
+      const quiet = replay[0]!.bytes.subarray(from, from + (DUCK_MS + DUCK_FADE_MS) * 8);
+      this.sendToCarrier(this.telephony.audio(withGain(quiet, ms => (ms < DUCK_RAMP_MS ? 1 - (1 - DUCK_GAIN) * (ms / DUCK_RAMP_MS)
+        : ms < DUCK_MS ? DUCK_GAIN : DUCK_GAIN * Math.max(0, 1 - (ms - DUCK_MS) / DUCK_FADE_MS)))));
+      this.lastAudioEndAt += quiet.length / 8;
+    }
     return true;
   }
 
@@ -487,9 +501,15 @@ export class CallRelay extends DurableObject<Env> {
     this.paused = undefined;
     const turn = this.active;
     if (!p || !turn || turn.closed || this.twWs?.readyState !== WebSocket.OPEN) return;
+    const quietMs = Date.now() - p.at;
+    if (this.ducking) this.sendToCarrier(this.telephony.clear());   // the lowered copy
     p.replay.forEach((r, i) => {
-      const from = i === 0 ? wordBoundaryMs(mulawLevels(r.bytes), p.offsetMs) * 8 : 0;
-      const rest = r.bytes.subarray(from);
+      // Ducked and still audible: straight on from there, at full volume. Otherwise from the last word boundary.
+      const audible = this.ducking && quietMs <= DUCK_MS;
+      const heardTo = p.offsetMs + (this.ducking ? Math.min(quietMs, DUCK_MS) : 0);
+      const from = i > 0 ? 0 : Math.min(r.bytes.length, (audible ? Math.round(heardTo) : wordBoundaryMs(mulawLevels(r.bytes), heardTo)) * 8);
+      let rest = r.bytes.subarray(from);
+      if (i === 0 && audible) rest = concatBytes([withGain(rest.subarray(0, DUCK_RAMP_MS * 8), ms => DUCK_GAIN + (1 - DUCK_GAIN) * (ms / DUCK_RAMP_MS)), rest.subarray(DUCK_RAMP_MS * 8)]);
       // As if it had played from its start: a second pause measures from there, not from this resume.
       if (i === 0) this.playHead = { chunk: r.chunk, at: Date.now() - from / 8 };
       if (rest.length) this.sendToCarrier(this.telephony.audio(rest));
@@ -599,6 +619,7 @@ export class CallRelay extends DurableObject<Env> {
     const rateChanged = next.rate !== this.tuning.rate;
     this.tuning = next;
     this.speculative = !!meta?.speculativeStart;
+    this.ducking = !!meta?.ducking;
     if (rateChanged) this.tts = undefined;   // recreated lazily at the new speed
     const gen = this.sttGen;
     applyVoice();
