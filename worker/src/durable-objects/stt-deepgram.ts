@@ -309,7 +309,7 @@ export function fixPhoneNumbers(text: string): string {
 /** Which STT signal ended the caller's speech, and when it arrived (performance.now()). For the per-turn latency timeline. */
 /** `confidence` (0–1) and `speechMs` (voiced audio in the utterance) are set when the provider knows them. */
 /** `holdMs`: how long the adapter held the finished transcript before releasing it (0 = none; absent = not measured). */
-export interface EndInfo { signal: string; at: number; confidence?: number; speechMs?: number; holdMs?: number; /** Diarized speaker of most of the words, when the STT labels speakers. */ speaker?: number }
+export interface EndInfo { signal: string; at: number; confidence?: number; speechMs?: number; holdMs?: number; /** Engine: the caller's last voice on the line → the turn released (ms). */ quietMs?: number; /** Diarized speaker of most of the words, when the STT labels speakers. */ speaker?: number }
 export type OnTranscript = (text: string, end?: EndInfo) => void;
 
 export interface Stt {

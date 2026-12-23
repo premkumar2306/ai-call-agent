@@ -44,6 +44,8 @@ export interface BargeInfo {
   withdrawn?: boolean;
   /** Descriptors of what was heard at the first few decisions (see HeardInfo). */
   heard?: HeardInfo[];
+  /** Caller's last voice on the line → their turn released (ms), measured from the audio. t=0 is later: the STT's end-of-speech signal. */
+  quietMs?: number;
   /** Turn-taking engine (turn_taking = 'engine'): pauses, resumes, confirmed interruptions, yield ms, line SNR. */
   engine?: EngineTurnStats;
 }
@@ -92,10 +94,11 @@ export class TurnTimeline {
   cachedAudio = false;
   audioCache: string | null = null;
 
-  constructor(finalAt: number, end?: { signal: string; at: number }) {
+  constructor(finalAt: number, end?: { signal: string; at: number; quietMs?: number }) {
     this.t0 = end ? Math.min(end.at, finalAt) : finalAt;
     this.startedAt = Date.now() - Math.round(performance.now() - this.t0);
     this.endSignal = end?.signal ?? 'unknown';
+    if (end?.quietMs !== undefined) this.barge.quietMs = end.quietMs;
     this.stamps.final = this.rel(finalAt);
   }
 

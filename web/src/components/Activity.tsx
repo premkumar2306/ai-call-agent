@@ -117,7 +117,7 @@ interface TimelineTurn {
   t_first_tts: number | null; t_first_sent: number | null; t_playback_done: number | null;
   tools: { name: string; start: number; end: number; ok: boolean }[];
   stt_audio_s: number; tts_chars: number; barge_in: boolean; reply_used_cached_audio: boolean;
-  barge?: { decisions: number; interrupts: number; reason?: string; clearMs?: number; clearAcked?: boolean; ttsDropped: number; playedAfterClear: number; skipped: { reason: string; words: number }[] } | null;
+  barge?: { quietMs?: number; decisions: number; interrupts: number; reason?: string; clearMs?: number; clearAcked?: boolean; ttsDropped: number; playedAfterClear: number; skipped: { reason: string; words: number }[] } | null;
   stt_provider: string; tts_provider: string; llm_model: string;
   llm_in: number; llm_out: number; llm_cache_read: number; llm_cache_write: number;
   cost: Cost;
@@ -143,7 +143,10 @@ function stagesOf(r: TimelineTurn): (Record<StageKey, number> & { total: number 
   if (r.t_final === null || r.t_first_phrase === null || r.t_first_sent === null) return null;
   const think = Math.max(0, r.t_first_phrase - r.t_final);
   const tools = Math.min(think, r.tools.reduce((n, x) => n + Math.max(0, x.end - x.start), 0));
-  return { stt: r.t_final, model: think - tools, tools, voice: Math.max(0, r.t_first_sent - r.t_first_phrase), total: r.t_first_sent };
+  // From the caller's last sound when the call measured it (turn-taking engine); older calls start at the
+  // recogniser's end-of-speech signal, which comes later, so they read shorter than the caller's real wait.
+  const stt = r.barge?.quietMs ?? r.t_final;
+  return { stt, model: think - tools, tools, voice: Math.max(0, r.t_first_sent - r.t_first_phrase), total: stt + r.t_first_sent - r.t_final };
 }
 
 const sec = (ms: number) => `${(ms / 1000).toFixed(2)}s`;
@@ -188,7 +191,7 @@ function TurnTimeline({ base, auth, callSid, texts }: { base: string; auth: Reco
       <p className="small muted">{first.provider} · speech {first.stt_provider} · voice {first.tts_provider} · {first.llm_model}</p>
       {replied.length > 0 && slowest && (
         <div className="tl-sum">
-          <div><span className="tl-num">{sec(median(replied.map(x => x.st.total)))}</span><span className="small muted">caller stops → first audio, typical</span></div>
+          <div><span className="tl-num">{sec(median(replied.map(x => x.st.total)))}</span><span className="small muted">{replied.some(x => x.r.barge?.quietMs === undefined) ? 'words recognised → first audio, typical' : 'caller stops → first audio, typical'}</span></div>
           <div><span className="tl-num">{sec(p90(replied.map(x => x.st.total)))}</span><span className="small muted">slowest 10% of replies</span></div>
           <div><span className={`tl-num ${slowest.st.total > 1500 ? 'bad' : ''}`}>{sec(slowest.st.total)}</span><span className="small muted">slowest, turn {slowest.r.turn_n}</span></div>
           <div><span className="tl-num">{biggest.label}</span><span className="small muted">biggest share, {sec(avg(biggest.key))} avg</span></div>

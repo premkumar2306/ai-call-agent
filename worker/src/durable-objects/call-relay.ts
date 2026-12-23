@@ -179,6 +179,8 @@ interface ActiveTurn {
   // runTurn already wrote the full reply to history.
   committed: boolean;
   greeting: boolean;
+  /** The part of the sentence playing at the cut-off that the caller had heard (engine). */
+  cutOff?: string;
   // When this reply's first real audio started playing.
   firstAudioAt?: number;
   // The caller cut in so soon that they were still mid-turn: the reply is
@@ -203,6 +205,7 @@ interface Speculation {
   /** Set when the hold released with the same text (performance.now() and the adapter's measured hold). */
   releasedAt?: number;
   holdMs?: number;
+  quietMs?: number;
   discarded?: boolean;
 }
 
@@ -633,7 +636,20 @@ export class CallRelay extends DurableObject<Env> {
 
   private heardText(turn: ActiveTurn): string {
     if (turn.retracted) return '';
-    return turn.chunks.filter(c => c.played && !c.filler).map(c => c.text).join(' ');
+    return [...turn.chunks.filter(c => c.played && !c.filler).map(c => c.text), turn.cutOff].filter(Boolean).join(' ');
+  }
+
+  // Engine: how much of the sentence on the line was heard, in whole words, from how long it had played.
+  private partlyHeard(): string | undefined {
+    const first = this.paused?.replay[0];
+    const chunk = first?.chunk ?? this.playHead?.chunk;
+    const bytes = (chunk?.audio ?? []).reduce((n, a) => n + a.length, 0);
+    if (!chunk || chunk.played || chunk.filler || !bytes) return undefined;
+    const ms = first ? this.paused!.offsetMs : Date.now() - this.playHead!.at;
+    // Audio still arriving: its length isn't known yet, so go by a normal speaking rate.
+    const total = Math.max(bytes / 8, chunk === this.draining ? chunk.text.length * 65 : 0);
+    if (ms >= total) return chunk.text;
+    return chunk.text.slice(0, Math.floor((chunk.text.length * ms) / total)).replace(/\S*$/, '').trim() || undefined;
   }
 
   // Stops the assistant: aborts generation and synthesis, and tells the
@@ -644,6 +660,7 @@ export class CallRelay extends DurableObject<Env> {
     const first = !!turn && !turn.closed;
     if (turn && !turn.closed) {
       turn.closed = true;
+      turn.cutOff = this.partlyHeard();
       if (turn.tl) turn.tl.bargeIn = true;
       // Cut in almost as soon as the reply began: they weren't finished.
       // Not at LOW sensitivity: there, a cut-in is an interruption, never a sign the caller wasn't finished.
@@ -929,6 +946,7 @@ export class CallRelay extends DurableObject<Env> {
     this.spec = undefined;
     spec.releasedAt = releasedAt;
     spec.holdMs = end?.holdMs;
+    spec.quietMs = end?.quietMs;
     this.utteranceSignalAt = 0;
     this.lastSkipKey = '';
     if (spec.turn) this.adopt(spec, spec.turn);
@@ -941,6 +959,7 @@ export class CallRelay extends DurableObject<Env> {
     if (tl) {
       tl.stamps.final = tl.rel(spec.releasedAt);
       tl.holdMs = spec.holdMs ?? null;
+      if (spec.quietMs !== undefined) tl.barge.quietMs = spec.quietMs;
       tl.spec = 'adopted';
     }
     console.log(`[spec] adopted (hold ${spec.holdMs ?? '?'}ms)`);
