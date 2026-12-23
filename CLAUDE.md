@@ -18,6 +18,7 @@ The e2e simulator (`worker/e2e/`) mocks every outside service; it never runs in 
 
 ## Rules
 - New behaviour is off by default, per business. The existing US business must not change.
+- `jas_dental` is the owner's test business: ship new call features switched on there (a one-line migration is fine). Features that send messages still need the owner's say-so.
 - No secrets in code, logs or responses. Secrets go in with `npx wrangler secret put`.
 - Never send real messages, calls or emails to clinics or patients from a session.
 - Never merge without the owner's explicit go-ahead.
