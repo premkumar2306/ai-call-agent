@@ -7,7 +7,7 @@ import { TurnTakingEngine, wordBoundaryMs } from '../../src/services/turn-taking
 import type { InterruptionLevel, VoiceLanguage } from '../../src/services/voice-language';
 import type { Policy, PolicyIO } from './sim';
 
-export interface EngineConfig { stt: 'deepgram' | 'sarvam' | 'flux'; lang: VoiceLanguage; level?: InterruptionLevel; patient?: boolean }
+export interface EngineConfig { stt: 'deepgram' | 'sarvam' | 'flux'; lang: VoiceLanguage; level?: InterruptionLevel; patient?: boolean; earlyFinalize?: boolean }
 
 export function enginePolicy(cfg: EngineConfig): Policy {
   let io!: PolicyIO;
@@ -35,7 +35,8 @@ export function enginePolicy(cfg: EngineConfig): Policy {
           io.agent.stop(cause);
         },
         commit: (text) => { const u = [carry, text].filter(Boolean).join(' '); carry = ''; lastCommitted = u; io.commit(u); },
-      }, { lang: cfg.lang, level: cfg.level, patient: cfg.patient, now: () => io.now() });
+        finalize: () => stt?.finalize?.(),
+      }, { lang: cfg.lang, level: cfg.level, patient: cfg.patient, earlyFinalize: cfg.earlyFinalize ?? true, now: () => io.now() });
       const real = globalThis.fetch;
       globalThis.fetch = io.fetch;
       try {

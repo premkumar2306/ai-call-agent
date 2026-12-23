@@ -22,11 +22,11 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.3.0",
-    "jsdom": "^29.1.1",
+    "jsdom": "^31.0.1",
     "playwright": "^1.63.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
-    "vitest": "^4.1.12",
+    "vitest": "^5.1.1",
     "wrangler": "^4.161.0"
   }
 }

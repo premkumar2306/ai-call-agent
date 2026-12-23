@@ -102,3 +102,11 @@ CI gate (`--gate`, engine-in) re-baselined on the fitted emulator: false interru
 ## Adding a speech provider
 
 Every STT adapter must stream the same way, so the engine works on any provider: live partial words through `onInterim` while the caller talks, the final words with the end of speech through `onTranscript`, and speech starts through `onSpeechStart`. Audio goes out frame by frame as the carrier sends it. Declare the provider in `STT_STREAMING` (`services/voice-language.ts`): `engineByDefault` starts at false and moves to true once real calls on it look right. `test/sarvam-realtime.test.ts` fails if a provider in `STT_PROVIDERS` has no entry.
+
+## Early finalize (2026-12)
+
+Real calls showed the recognizer's final words arriving either about 0.15 s or about 0.65 s after the caller stopped. The engine now asks the STT for its final words (Deepgram `Finalize`) once the caller has been quiet for 250 ms with words in progress, on a line whose caller voice is at least 15 dB above the noise; in loud rooms the gaps between words look like silence, so it waits for the recognizer as before. It still judges the turn itself, so a mid-sentence pause gets its usual hold. `ENGINE_EARLY_FINALIZE=0` turns it off.
+
+A question now counts as finished even when it ends on "in", "for" or "to" ("When can I come in?"); before, it was held 1.2 s as unfinished.
+
+Noise lab (all 10 noise models, 4 levels): time to a ready reply 2.60 → 1.58 s (quiet line 2.49 → 0.78 s), no reply in a mid-sentence pause 16 → 54%, wrong stops 14.2 → 11.9%; bookings US 92.7 → 89.0%, India 92.1 → 93.9% (4 trials per cell). The emulator now models `Finalize` as Deepgram documents it (flush everything heard, ~80 ms assumed) and reports words in spoken order.

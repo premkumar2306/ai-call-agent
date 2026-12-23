@@ -156,6 +156,7 @@ export interface Env {
   // Sarvam AI (Hindi / Hinglish voice). Secret; only needed by businesses
   // whose voice settings pick Sarvam — those fail closed without it.
   SARVAM_API_KEY?: string;
+  ENGINE_EARLY_FINALIZE?: string;    // '0' turns off the engine's early Finalize to the STT
   SARVAM_STT_MODEL?: string;         // default saaras:v3
   SARVAM_RT_STT_MODEL?: string;      // realtime socket (turn-taking engine): default saaras:v4
   SARVAM_RT_SILENCE_MS?: string;     // realtime socket: silence that ends an utterance, default 300
