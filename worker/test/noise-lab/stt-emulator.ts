@@ -190,10 +190,12 @@ export class DeepgramEmulator extends Emulator {
   private vadSent = new Set<number>();
 
   private diarize = false;
+  /** Its own random stream: labels must not shift the rest of the call, so runs with and without them are the same call. */
+  private rd = rng(this.sim.cfg.seed * 131 + 11);
   /** Words as Deepgram sends them with diarize=true: a speaker per word, wrong for a share diarErr of them. */
   private words(toks: Token[]) {
     if (!this.diarize) return undefined;
-    return toks.map(k => ({ word: k.w, start: k.start, end: k.end, confidence: k.conf, speaker: this.r() < this.p.diarErr ? (k.spk + 1 + Math.floor(this.r() * 5)) % 6 : k.spk }));
+    return toks.map(k => ({ word: k.w, start: k.start, end: k.end, confidence: k.conf, speaker: this.rd() < this.p.diarErr ? (k.spk + 1 + Math.floor(this.rd() * 5)) % 6 : k.spk }));
   }
 
   protected onOpen(url: string) {
