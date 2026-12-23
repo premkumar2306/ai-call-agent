@@ -54,7 +54,7 @@ Pre-fit emulator (see "Calibration" for the fitted lab and the real run). Hospit
 At 10 and 20 dB the engine yields within 300 ms in 100% of runs. At 0 dB (reported, not gated) the onset fails and the word path yields in about 1 s. Remaining gaps:
 1. Hospital bursts put the noise tail above the caller, so the onset is blind in about 17% of runs. A speech-likeness veto is next.
 2. A person beside the caller (−6 dB) cuts in 12.5% of runs at 5 dB, 50% at 10 dB. After noise they are only about 3 dB below the caller, near the floor for level-based separation.
-3. Sarvam (no interims): false interruptions 10% (today 34%), but yields are slow. Keep Sarvam businesses on legacy.
+3. Sarvam's older socket (no interims): false interruptions 10% (today 34%), but yields are slow. Engine calls on Sarvam now use its realtime socket (`stt-sarvam-realtime.ts`, saaras:v4: partial words, word times, 8 kHz µ-law as it arrives), which feeds the engine like Deepgram. Sarvam businesses stay on legacy by default (`STT_STREAMING` in `voice-language.ts`) until real calls validate it; a business can switch to the engine.
 4. US settings: 9.4% false interruptions. US businesses stay on legacy.
 
 CI runs the fast subset with regression floors (`noise:lab -- --gate`, about 1 min).
@@ -98,6 +98,10 @@ CI gate (`--gate`, engine-in) re-baselined on the fitted emulator: false interru
 2. Degradation: on a very noisy line, ask once to move somewhere quieter, slow down, read back the date, time and name, and offer WhatsApp confirmation.
 3. Field check: the noisy-room calls on jas_dental before and after the switch (`docs/noisy-room-test.md`), then read `call_turn_metrics`; delete the legacy path once every business has moved.
 4. Score booking and pause on meaning rather than exact words, and record is_final timing in the calibration, so the real run can check them.
+
+## Adding a speech provider
+
+Every STT adapter must stream the same way, so the engine works on any provider: live partial words through `onInterim` while the caller talks, the final words with the end of speech through `onTranscript`, and speech starts through `onSpeechStart`. Audio goes out frame by frame as the carrier sends it. Declare the provider in `STT_STREAMING` (`services/voice-language.ts`): `engineByDefault` starts at false and moves to true once real calls on it look right. `test/sarvam-realtime.test.ts` fails if a provider in `STT_PROVIDERS` has no entry.
 
 ## Early finalize (2026-12)
 

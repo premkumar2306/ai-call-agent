@@ -13,11 +13,15 @@
 //
 // Adding a provider: write an adapter with that shape, add its name to
 // STT_PROVIDERS / TTS_PROVIDERS (services/voice-language.ts) and a case here.
+// An STT must also stream for the turn-taking engine: when `common.onInterim`
+// is set (engine calls), report live partial words through it, then the final
+// words and the end of speech through onTranscript. Declare it in STT_STREAMING.
 
 import type { Env } from '../types';
 import type { VoiceSettings } from '../services/voice-language';
 import { createDeepgramSTT, createDeepgramFluxSTT, type OnTranscript, type SpeechStartReason, type Stt, type SttOptions } from './stt-deepgram';
 import { createSarvamSTT } from './stt-sarvam';
+import { createSarvamRealtimeSTT } from './stt-sarvam-realtime';
 import { cartesiaStart } from './tts-cartesia';
 import { sarvamPace, sarvamTtsStart } from './tts-sarvam';
 
@@ -62,6 +66,20 @@ export function createStt(
 ): Promise<Stt> {
   if (voice.sttProvider === 'sarvam') {
     if (!env.SARVAM_API_KEY) return Promise.reject(new MissingVoiceKeyError('Missing SARVAM_API_KEY'));
+    // The engine wants live partial words: Sarvam's realtime socket streams them; the older one doesn't.
+    if (common.onInterim) {
+      const silence = Number(env.SARVAM_RT_SILENCE_MS);
+      return createSarvamRealtimeSTT({
+        apiKey: env.SARVAM_API_KEY,
+        language: voice.language,
+        model: env.SARVAM_RT_STT_MODEL,
+        ...(Number.isFinite(silence) && silence > 0 ? { silenceMs: silence } : {}),
+        onInterim: common.onInterim,
+        onActivity: common.onActivity,
+        onClose: common.onClose,
+        debug: common.debug,
+      }, onTranscript, onSpeechStart);
+    }
     return createSarvamSTT({
       apiKey: env.SARVAM_API_KEY,
       language: voice.language,

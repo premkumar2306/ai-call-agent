@@ -237,7 +237,7 @@ const CARRIERS = {
     startFrames: ({ callSid, streamSid, number, from }) => [
       { event: 'start', sequenceNumber: 0, start: { callId: callSid, streamId: streamSid, accountId: 'MAmock', from, to: number, tracks: ['inbound'], mediaFormat: { encoding: 'audio/x-mulaw', sampleRate: 8000 } }, extra_headers: '' },
     ],
-    callerFrame: ({ streamSid, seq }) => ({ event: 'media', sequenceNumber: seq, streamId: streamSid, media: { track: 'inbound', timestamp: String(seq * 20), chunk: seq, payload: Buffer.alloc(160, 0xff).toString('base64') } }),
+    callerFrame: ({ streamSid, seq, payload }) => ({ event: 'media', sequenceNumber: seq, streamId: streamSid, media: { track: 'inbound', timestamp: String(seq * 20), chunk: seq, payload: (payload ?? Buffer.alloc(160, 0xff)).toString('base64') } }),
     outbound(m) {
       if (m.event === 'playAudio') {
         const b = Buffer.from(m.media?.payload ?? '', 'base64');
@@ -1007,6 +1007,55 @@ async function engineScenario(mocks) {
     const td = await api('GET', `/admin/calls/${call.callSid}/turns`).catch(() => ({ turns: [] }));
     const eng = (td.turns ?? []).map(t => t.barge?.engine).filter(Boolean);
     check(n, 'per-turn engine numbers are stored (pauses, resumes, line level; no words)', eng.length >= 1 && eng.some(e => e.pauses >= 1) && !/appointment|services/i.test(JSON.stringify(eng)), JSON.stringify(eng).slice(0, 200));
+  } finally {
+    await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL });
+  }
+}
+
+// A Sarvam (Hindi) business on the turn-taking engine: the call uses Sarvam's realtime socket, which streams
+// the carrier's µ-law as it arrives and reports partial words, and the engine answers and yields as on Deepgram.
+async function sarvamEngineScenario(mocks) {
+  const sc = SCENARIOS.find(x => x.key === 'in_plivo_hi');
+  const n = 'sarvam realtime engine';
+  console.log('\n▶ Sarvam realtime socket on the turn-taking engine (Hindi, Plivo)');
+  await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, turn_taking: 'engine' });
+  const r = {};
+  try {
+    const sttBefore = mocks.log.stt.length, audio0 = mocks.log.sttAudio['sarvam-rt'];
+    const call = await placeCall(mocks, {
+      carrier: 'plivo', number: sc.number, from: sc.from,
+      drive: async ({ call, quiet, voice, remainingMs }) => {
+        // The caller's voice is on the line while they talk (what the engine's acoustic layer listens to).
+        const talk = async (text, ms) => { voice(-22); await sleep(ms); await mocks.say(text, { voicedMs: 600 }); await sleep(150); voice(undefined); };
+        const llm0 = mocks.log.anthropic.length, frames0 = call.audioFrames;
+        // The scripted brain's long answer (as in the stop-word test on this line), so there is a reply to cut into.
+        await talk('Tell me about your services please.', 1200);
+        for (let i = 0; i < 160 && call.audioFrames === frames0; i++) await sleep(25);
+        await sleep(800);   // a second into the reply
+        r.answered = mocks.log.anthropic.length > llm0;
+        r.playing = remainingMs() > 0;
+        const c1 = call.cleared;
+        const onset = Date.now();
+        voice(-22);
+        for (let i = 0; i < 40 && call.cleared === c1; i++) await sleep(20);
+        r.clearMs = call.clearTimes.at(c1) ? call.clearTimes[c1] - onset : null;
+        await sleep(300);
+        await mocks.say('रुकिए, मुझे अपॉइंटमेंट बुक करना है।', { voicedMs: 600 });
+        await sleep(150);
+        voice(undefined);
+        await quiet(onset);
+      },
+    });
+    const opened = mocks.log.stt.slice(sttBefore).filter(s => s.kind === 'sarvam-rt');
+    const q = opened.at(-1)?.query ?? {};
+    check(n, 'engine calls open Sarvam\'s realtime socket (saaras:v4, fast partials)', opened.length >= 1 && q.model === 'saaras:v4' && q.stream_type === 'fast' && q.language_code === 'hi-IN', JSON.stringify(q));
+    check(n, 'the carrier\'s 8 kHz µ-law goes to Sarvam as it arrives (no resampling)', q.encoding === 'mulaw' && q.sample_rate === '8000' && mocks.log.sttAudio['sarvam-rt'] > audio0, `${mocks.log.sttAudio['sarvam-rt'] - audio0} bytes`);
+    check(n, 'the caller\'s question is answered', r.answered === true, JSON.stringify({ answered: r.answered, playing: r.playing }));
+    check(n, 'the reply pauses within ~300 ms of the caller cutting in', r.playing && r.clearMs != null && r.clearMs <= 400, `${r.clearMs}ms, playing ${r.playing}`);
+    await sleep(500);
+    const tr = sql(`SELECT turns FROM transcripts WHERE call_sid = '${call.callSid}'`);
+    const turns = tr[0] ? JSON.parse(tr[0].turns) : [];
+    check(n, 'the interruption is answered', turns.some(t => t.role === 'user' && /अपॉइंटमेंट/.test(t.content)), `${turns.length} turns`);
   } finally {
     await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL });
   }
@@ -2123,6 +2172,7 @@ try {
   if (!only || 'barge'.includes(only) || 'backchannel'.includes(only)) await onLegacy('us_twilio', () => backchannelScenario(mocks));
   if (!only || 'barge'.includes(only) || 'stop'.includes(only)) await onLegacy('us_twilio', () => stopWordScenario(mocks));
   if (!only || 'engine'.includes(only)) await engineScenario(mocks);
+  if (!only || 'engine'.includes(only) || 'sarvam-realtime'.includes(only)) await sarvamEngineScenario(mocks);
   if (!only || 'speculative'.includes(only)) await speculativeScenario(mocks);
   if (!only || 'guards'.includes(only)) await guardsScenario(mocks);
   if (!only || 'hangup'.includes(only) || 'guards'.includes(only)) await hangupScenario(mocks);
