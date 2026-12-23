@@ -1006,6 +1006,9 @@ async function engineScenario(mocks) {
     check(n, 'the interruption is answered', turns.some(t => t.role === 'user' && /book an appointment/.test(t.content)), `${turns.length} turns`);
     const td = await api('GET', `/admin/calls/${call.callSid}/turns`).catch(() => ({ turns: [] }));
     const eng = (td.turns ?? []).map(t => t.barge?.engine).filter(Boolean);
+    // The wait before the turn was released, from the caller's last sound (the STT's signal comes later and hid it).
+    const waits = (td.turns ?? []).map(t => t.barge?.quietMs);
+    check(n, 'the reply timer counts the quiet after the caller\'s last sound', waits.length > 0 && waits.every(w => w >= 100 && w < 3000), `${waits.join(', ')} ms`);
     check(n, 'per-turn engine numbers are stored (pauses, resumes, line level; no words)', eng.length >= 1 && eng.some(e => e.pauses >= 1) && !/appointment|services/i.test(JSON.stringify(eng)), JSON.stringify(eng).slice(0, 200));
   } finally {
     await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL });
@@ -1015,11 +1018,11 @@ async function engineScenario(mocks) {
 // Noises with no words, twice in one sentence, on the engine: each time the reply carries on from where it stopped.
 // What is left to hear may only grow by the step back to a word boundary (300 ms); a jump back makes the caller hear
 // the same words again, and with steady noise the reply never ends (a real call, December 2026).
-async function engineRepeatedNoiseScenario(mocks) {
+async function engineRepeatedNoiseScenario(mocks, ducking = false) {
   const sc = SCENARIOS.find(x => x.key === 'us_twilio');
-  const n = 'repeated noise';
-  console.log('\n▶ Turn-taking engine: noises pause one sentence twice');
-  await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, turn_taking: 'engine' });
+  const n = ducking ? 'repeated noise, ducking' : 'repeated noise';
+  console.log(`\n▶ Turn-taking engine: noises ${ducking ? 'lower the voice' : 'pause one sentence'} twice`);
+  await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, turn_taking: 'engine', ducking });
   const steps = [];
   mocks.faults.msPerWord = 350;   // real pace: at the suite's usual speed a sentence is over before a second noise
   try {
@@ -1036,18 +1039,19 @@ async function engineRepeatedNoiseScenario(mocks) {
           for (let i = 0; i < 60 && call.cleared === cleared; i++) await sleep(20);
           const played = (call.clearTimes[cleared] ?? NaN) - at;
           voice(undefined);
-          for (let i = 0; i < 150 && remainingMs() === 0; i++) await sleep(10);
-          const back = Date.now();
+          // Ducked, the lowered copy plays until a second clear brings the voice back up.
+          for (let i = 0; i < 300 && (ducking ? call.cleared < cleared + 2 : remainingMs() === 0); i++) await sleep(5);
+          const back = Date.now(), silent = ducking ? 0 : back - at - played;
           await sleep(250);   // the rest of the reply arrives as a burst of frames
-          steps.push(Math.round(remainingMs() + (Date.now() - back) - (left - played)));
+          steps.push(Math.round(remainingMs() + (Date.now() - back) - (left - (back - at - silent))));
         }
         await quiet(t);
       },
     });
-    check(n, 'the reply carries on after each noise and never jumps back', steps.length === 2 && steps.every(ms => ms >= -300 && ms <= 450), `stepped back ${steps.join(', ')} ms`);
+    check(n, ducking ? 'the voice drops, then comes back up where it is: nothing repeated or skipped' : 'the reply carries on after each noise and never jumps back', steps.length === 2 && steps.every(ms => (ducking ? Math.abs(ms) <= 150 : ms >= -300 && ms <= 450)), `stepped back ${steps.join(', ')} ms`);
   } finally {
     mocks.faults.msPerWord = 0;
-    await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL });
+    await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, ducking: false });
   }
 }
 
@@ -2315,7 +2319,10 @@ try {
   if (!only || 'barge'.includes(only) || 'backchannel'.includes(only)) await onLegacy('us_twilio', () => backchannelScenario(mocks));
   if (!only || 'barge'.includes(only) || 'stop'.includes(only)) await onLegacy('us_twilio', () => stopWordScenario(mocks));
   if (!only || 'engine'.includes(only)) await engineScenario(mocks);
-  if (!only || 'engine repeated noise'.includes(only)) await engineRepeatedNoiseScenario(mocks);
+  if (!only || 'engine repeated noise'.includes(only)) {
+    await engineRepeatedNoiseScenario(mocks);
+    await engineRepeatedNoiseScenario(mocks, true);
+  }
   if (!only || 'engine'.includes(only) || 'sarvam-realtime'.includes(only)) await sarvamEngineScenario(mocks);
   if (!only || 'speculative'.includes(only)) await speculativeScenario(mocks);
   if (!only || 'speculative'.includes(only)) await engineSpeculativeScenario(mocks);
