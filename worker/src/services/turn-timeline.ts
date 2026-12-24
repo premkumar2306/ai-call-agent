@@ -9,7 +9,7 @@ import type { EngineTurnStats } from './turn-taking/engine';
 // the call, via ctx.waitUntil — see CallRelay.flushTurnMetrics. Table:
 // call_turn_metrics (drizzle/0029_call_turn_metrics.sql).
 //
-// What the stamps mean (see docs/latency-handset-test.md):
+// What the stamps mean (see docs/architecture/latency.md):
 //   t_first_sent      first audio frame written to the carrier socket. NOT when the caller hears it.
 //   t_playback_done   "playback finished (carrier-confirmed)": the carrier echoed our checkpoint
 //                     after the reply's last chunk (Twilio/Exotel `mark`, Plivo `playedStream`).

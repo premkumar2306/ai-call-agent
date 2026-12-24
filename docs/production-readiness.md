@@ -53,13 +53,51 @@ yet" note instead.
    It exits 0 only when every blocker is Working. It never prints a secret value.
    Add `--no-check` to report without running the checks.
 4. Open **Operator → Integrations** in the admin UI and confirm the score is 100%.
-5. Do the live tests in [live-test-checklist.md](live-test-checklist.md): one real call per
-   carrier, WhatsApp, and a billing round trip.
+5. Do the [first live tests](#first-live-tests): one real call per carrier, WhatsApp, and a billing
+   round trip.
 6. On Plivo, follow [plivo-setup.md](plivo-setup.md) and run
    `WORKER_URL=… ADMIN_KEY=… npm run plivo:verify`. It checks the account, each number's answer
    URL and business mapping, and that unsigned webhooks are rejected.
 7. Set up [WhatsApp](whatsapp-setup.md) and [Razorpay](razorpay-setup.md) when you need them;
    they are optional for go-live.
+
+## First live tests
+
+The e2e simulator (`cd worker && npm run e2e`) checks the Worker's side of every protocol. These checks
+need a real account and a real phone, once per provider. Use a test business, not a customer's line: set
+its country to **India**, add one service, and set your own mobile as the staff phone.
+
+| Provider | Test |
+|---|---|
+| Exotel, Sarvam, Resend | Below |
+| Plivo | [plivo-setup.md §7](plivo-setup.md#7-live-test-calls) |
+| WhatsApp | [whatsapp-setup.md §8](whatsapp-setup.md#8-test-it) |
+| Razorpay | [razorpay-setup.md §7](razorpay-setup.md#7-test-mode-run) |
+
+### Exotel (Indian number)
+1. Create the Exotel flow from the [README](../README.md#exotel-setup): Voicebot applet → `https://<worker>/exotel/voicebot`,
+   then Passthru → `/exotel/after-stream`, then Connect → `/exotel/connect`.
+2. Map the ExoPhone to the test business in Operator → Phone numbers.
+3. Call it. You should hear "Thanks for calling", then the AI/recording notice, then the greeting.
+   - [ ] The voice is clear, at normal speed, with no crackle. Crackle or chipmunk audio means a
+     sample-rate mismatch; remove any `?sample-rate=` from the stream URL.
+   - [ ] Interrupting mid-sentence stops the assistant.
+   - [ ] "I'd like to book an appointment" → offered times → pick one → booked. The booking shows
+     in the Calls tab.
+   - [ ] "Can I speak to someone?" → your staff phone rings.
+   - [ ] Admin → Privacy → notices shows the call with `heard_fully = 1`.
+
+### Sarvam (Hindi / Hinglish)
+1. Set `SARVAM_API_KEY`. In Settings → Voice, pick Hindi with Sarvam for speech recognition and voice.
+2. Call and speak Hindi.
+   - [ ] The notice and greeting are in Hindi, and the voice sounds natural.
+   - [ ] "मुझे अपॉइंटमेंट बुक करना है" leads to a booking.
+   - [ ] "क्या मैं किसी से बात कर सकता हूँ?" transfers you.
+   - [ ] Try Hinglish (switching languages mid-sentence) and a noisy room.
+
+### Resend (owner sign-in)
+- [ ] Set `RESEND_API_KEY` and `EMAIL_FROM` (on a verified domain), sign up with a real email, and
+  check the code arrives within a minute.
 
 ## Scheduled jobs (Cron Triggers)
 
@@ -77,27 +115,3 @@ if WhatsApp is set up, one Graph read per mapped number. To run the reminders by
 WhatsApp → Send due reminders now** (or `POST /admin/whatsapp/reminders/run`). Outside
 production, that endpoint also takes `{ "now": "<ISO time>" }` so the e2e simulator can fake
 the clock.
-
-## WhatsApp at scale
-
-- Templates, event choices, number health: **Operator → WhatsApp** (see
-  [whatsapp-setup.md §9](whatsapp-setup.md#9-templates-reminders-and-missed-call-follow-ups)).
-  The health card also sits under **Operator → Integrations**.
-- Per business: **Settings → WhatsApp** (owners) turns on reminders, missed-call follow-ups,
-  a message after every call, and calendar links in confirmations. All are off by default.
-- Limits: each reminder run handles up to 200 bookings; more are picked up the next hour (the
-  2–24 h window allows catch-up). Meta's own daily limit per number is shown as the tier in
-  number health; a new number starts at 250 business-initiated conversations a day.
-- Alerts: set `ADMIN_NOTIFY_EMAIL` to be emailed when a number's quality drops to yellow or red.
-
-## Overflow pilots
-
-A clinic can keep its own number and forward only busy, no-answer and unreachable calls to Avery.
-See [overflow-pilot.md](overflow-pilot.md) for the per-business pilot switch, the overflow tag,
-"test your forwarding", and the carrier codes (with sources and the codes still to verify).
-
-## Pilot metrics
-
-Answer rate, recovered bookings, transfer rate (and no-show rate once tracked) per business, from
-real calls and bookings only: [pilot-metrics.md](pilot-metrics.md) has the exact formulas. The weekly
-email and the read-only report link are off until the owner turns them on.

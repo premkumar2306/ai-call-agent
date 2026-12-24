@@ -1,5 +1,5 @@
 // Pilot metrics (launch item 3): computed only from real rows, never sampled
-// or estimated. Formulas are documented in docs/pilot-metrics.md; keep the two
+// or estimated. Formulas are documented in docs/overflow-pilot.md; keep the two
 // in step. A metric with no data is null ("no calls yet"), never 0%.
 
 import { and, eq, gte, lt } from 'drizzle-orm';

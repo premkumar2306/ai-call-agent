@@ -45,7 +45,8 @@ Admin UI: **Settings → Privacy & data**. API: `/admin/privacy/:businessType/*`
   notes and address from their bookings but keeps the booking (service, price, time, status) for
   your records; cancels their upcoming bookings and removes them from your connected calendar.
   Notice records are kept as the audit trail but unlinked from the caller. Each export and erasure
-  is logged in `data_requests`.
+  is logged in `data_requests`. API: `POST /admin/privacy/:business/export {phone}` and
+  `POST /admin/privacy/:business/erase {phone, confirm: true}`.
 - **Retention.** Set how many days to keep transcripts and staff messages; a daily job
   (Cloudflare Cron Trigger, 20:47 UTC / 02:17 IST) deletes older ones. Notice records are kept for
   at least 365 days. Empty = keep (the default).

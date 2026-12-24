@@ -258,7 +258,7 @@ signed webhook → stream token → media frames in the carrier's format → pla
 The redirect is `PROVIDER_MOCK_URL` (`src/utils/provider-mock.ts`); it is ignored whenever
 `NODE_ENV` is `production`. CI runs the simulator on every PR and before every deploy.
 It proves the Worker's side of each protocol; the first calls on real accounts still need a
-person on a phone — see `docs/live-test-checklist.md`.
+person on a phone — see [first live tests](docs/production-readiness.md#first-live-tests).
 
 ---
 
@@ -480,28 +480,15 @@ a "test your forwarding" check. Guide and carrier codes: [docs/overflow-pilot.md
 
 #### Plivo setup
 
-Create a Plivo application with Answer URL `POST https://<worker>/plivo/answer`, attach your Indian
-number, set `PLIVO_AUTH_TOKEN` and `PLIVO_WEBHOOK_URL` (`https://<worker>`), and map the number in
-**Operator → Phone numbers** (or set `PLIVO_DEFAULT_BUSINESS_TYPE`). `/plivo/answer` returns a
-bidirectional `<Stream>` and, after it, a `<Redirect>` to `/plivo/after-stream` (transfer or hang up).
-Set the Hangup URL to `POST https://<worker>/plivo/hangup`. Full steps, settings and the live check
-(`npm run plivo:verify`): [docs/plivo-setup.md](docs/plivo-setup.md).
+Full steps, settings and the live check (`npm run plivo:verify`): [docs/plivo-setup.md](docs/plivo-setup.md).
 
 **Not yet tested on a live call:** the Exotel and Plivo protocol details come from the carriers' docs
 and reference bots, and are covered by unit tests and the simulator, but no real Exotel/Plivo call has
 gone through them yet. Check the first live call's logs (`npx wrangler tail`).
 ### WhatsApp setup
 
-Each WhatsApp Business number in Meta's WhatsApp Manager has a **phone number ID**. Messages
-to that number reach the Worker's webhook, and the number's mapping in the admin UI
-(**Operator → WhatsApp**) decides which business answers.
-
-1. In the Meta app, set the webhook URL to `<worker>/whatsapp/webhook` and pick a verify token.
-2. Set the Worker secrets: `WA_VERIFY_TOKEN` (the same verify token), `WA_APP_SECRET` (the
-   app secret, used to check each webhook's signature) and `WA_ACCESS_TOKEN` (a permanent
-   system-user token, used to send replies).
-3. Map each phone number ID to a business in Operator → WhatsApp. That page shows which of these
-   settings are present (`GET /admin/whatsapp-status`, booleans only).
+Each WhatsApp number has a **phone number ID**, mapped to one business in **Operator → WhatsApp**. Meta setup,
+secrets, templates and automatic messages: [docs/whatsapp-setup.md](docs/whatsapp-setup.md).
 
 ### Kannada, Telugu and Tamil calls (optional, per business)
 
@@ -565,7 +552,7 @@ opt-out and run from the hourly cron. See [docs/clinic-features.md](docs/clinic-
 
 Front-desk confirmation mode (one-tap Confirm / Suggest another time; the patient hears "pending")
 and read-only ICS availability import, both off by default. What each vendor supports:
-[docs/practice-software.md](docs/practice-software.md). Set `WORKER_URL` for the front-desk links.
+[docs/clinic-features.md](docs/clinic-features.md#practice-software-practo-clinicia-eka). Set `WORKER_URL` for the front-desk links.
 
 ### Calendar integration (optional)
 
@@ -595,24 +582,10 @@ Providers are adapters in `worker/src/services/calendar/`: implement
 
 ### Privacy, disclosure and retention (India DPDP)
 
-Per business, from the admin UI's **Settings → Privacy & data** (or `/admin/privacy/:businessType/*`
-with `X-Admin-Key`). Everything is off for existing businesses; see
-[`docs/compliance-india.md`](docs/compliance-india.md) for what this does and doesn't cover.
-
-- **Call-start notice** (`sectors.ai_disclosure`, `disclosure_text`): after "Thanks for calling!"
-  Avery says the caller is talking to an AI assistant and the call is transcribed (default wording
-  in English, Hindi or Hinglish to match the business's voice language). NULL = automatic:
-  on for businesses in India (country IN, or timezone `Asia/Kolkata` / currency INR), off elsewhere.
-  Each notice is logged in `consent_records` (wording version, time, heard to the end or not).
-- **Privacy notice link** (`privacy_notice_url`): added to booking confirmation texts and the first
-  WhatsApp reply while the notice is on. Template: [`docs/privacy-notice-template.md`](docs/privacy-notice-template.md).
-- **Caller data requests**: `POST /admin/privacy/:business/export { phone }` returns everything stored
-  for that caller; `POST /admin/privacy/:business/erase { phone, confirm: true }` deletes transcripts,
-  messages and live KV history, strips personal fields from bookings (kept for aggregates), cancels
-  upcoming ones and removes their calendar events. Both are logged in `data_requests`.
-- **Retention** (`retention_days`, NULL = keep): a daily Cron Trigger (`[triggers]` in
-  `wrangler.toml`, 20:47 UTC) deletes older transcripts and staff messages. Notice records are kept
-  at least 365 days; bookings are not touched.
+Per business, in **Settings → Privacy & data** or `/admin/privacy/:businessType/*` (`X-Admin-Key`): the AI and
+transcription notice at the start of a call, a privacy-notice link, caller data export and erasure, and automatic
+deletion of old transcripts. What each does and doesn't cover:
+[docs/compliance-india.md](docs/compliance-india.md).
 
 ### Billing (India)
 
@@ -823,7 +796,7 @@ curl -s -X POST "$WORKER/admin/resources" -H "X-Admin-Key: $KEY" -H 'Content-Typ
   `npx wrangler tail`. Unhandled errors are logged as JSON with a `requestId`, which is
   also returned to the client and in the `X-Request-Id` header.
 - **Health:** point an uptime monitor at `/health?deep=1` (returns 503 if D1 or KV fail).
-- **Cost guards:** per-IP/per-session rate limits ([Durable Object](docs/rate-limiting.md)) on token minting, voice turns, STT/TTS
+- **Cost guards:** per-IP/per-session rate limits ([Durable Object](docs/operations.md#rate-limiting)) on token minting, voice turns, STT/TTS
   proxies and transcript email; Anthropic calls time out after 20s with one retry.
 
 ### Voice latency tuning
@@ -834,7 +807,6 @@ what ships.
 | Var | Default | Effect |
 |-----|---------|--------|
 | `VOICE_MODEL` | `claude-haiku-5-5` | Overrides the model used on live calls only (`DEFAULT_VOICE_MODEL` in `src/config.ts`). `ANTHROPIC_MODEL` covers the other agent surfaces. |
-| `DG_MODEL` | `nova-3` | Deepgram model. |
 | `DG_LANGUAGE` | `en` | Set to `multi` for multilingual callers (slower). Applies to English businesses; Hindi / Hinglish businesses set their language per business (see "Hindi and Hinglish calls"). |
 | `DG_MODEL` | `nova-3` | `flux-general-en` switches to Deepgram's end-of-turn model. Measured slower here (median 1.9s vs 1.5s) and it doesn't format numbers, so it's off. |
 | `DG_ENDPOINTING_MS` | `250` | Silence before an utterance is considered finished. A pause mid-sentence that ends an utterance early is safe: the next fragment is merged into it (see below). |
@@ -851,7 +823,7 @@ with a timeline, tool timings and cost counters: `GET /admin/calls/:callSid/turn
 segment and carrier: `GET /admin/latency?business=&from=&to=`. One `turn.timeline` JSON line per turn
 goes to `wrangler tail`. `t_playback_done` is carrier-confirmed playback *finished*, not first audible
 sound. What the caller actually hears is measured with a handset recording:
-[docs/latency-handset-test.md](docs/latency-handset-test.md).
+[docs/architecture/latency.md](docs/architecture/latency.md#handset-test-what-the-caller-actually-hears).
 
 ### Barge-in (caller talks over the assistant)
 

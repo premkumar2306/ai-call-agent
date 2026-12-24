@@ -1,75 +1,38 @@
 # Documentation
 
-Every guide in this folder, by task. The project overview, local development and feature
-reference are in the [root README](../README.md); working rules are in [CLAUDE.md](../CLAUDE.md).
+The project overview, local development and feature reference are in the [root README](../README.md);
+working rules are in [CLAUDE.md](../CLAUDE.md).
 
-## Go live
-
-| Guide | Use it to |
+| I want to… | Read |
 |---|---|
-| [Production readiness](production-readiness.md) | See every outside service, its secrets and checks, the go-live order, and the scheduled jobs |
-| [First live calls](live-test-checklist.md) | Test each provider with a real account and a real phone |
+| **Go live and run it** | |
+| Set up services and secrets, go live, run the first live tests, see scheduled jobs | [production-readiness.md](production-readiness.md) |
+| Use staging, change the database, or handle security, rate limits and email authentication | [operations.md](operations.md) |
+| **Connect a provider** | |
+| Add Indian numbers on Plivo | [plivo-setup.md](plivo-setup.md) |
+| Connect WhatsApp, templates and automatic messages | [whatsapp-setup.md](whatsapp-setup.md) |
+| Take payments with Razorpay | [razorpay-setup.md](razorpay-setup.md) |
+| Add Exotel, Google Calendar or Hindi calls | [root README](../README.md) |
+| **Set up a clinic** | |
+| Forward only missed calls, and measure the pilot | [overflow-pilot.md](overflow-pilot.md) |
+| Use recalls, no-show recovery, reviews, or practice software (Practo, Clinicia, Eka) | [clinic-features.md](clinic-features.md) |
+| Know what the assistant may say and do | [guardrails.md](guardrails.md) |
+| See what each language supports | [languages.md](languages.md) |
+| Review Kannada, Telugu and Tamil wording (generated; don't edit by hand) | [translations-review.md](translations-review.md) |
+| **Understand or test calls** | |
+| Interruptions, end of turn, noisy-room tests | [architecture/turn-taking.md](architecture/turn-taking.md) |
+| Reply speed, early replies, the handset test | [architecture/latency.md](architecture/latency.md) |
+| How a call is ended for certain | [architecture/call-termination.md](architecture/call-termination.md) |
+| **Sell and comply** | |
+| Prices, margins and provider cost rates | [pricing.md](pricing.md) |
+| Privacy, phone lines and GST, for clinic owners | [sales/trust.md](sales/trust.md) |
+| India's DPDP rules and the AI-call notice (not legal advice) | [compliance-india.md](compliance-india.md) |
+| A privacy notice for a business to adapt | [privacy-notice-template.md](privacy-notice-template.md) |
 
-## Set up a provider
+## Keeping this folder small
 
-| Guide | Covers |
-|---|---|
-| [Plivo](plivo-setup.md) | Indian numbers, webhooks, the live check, the fallback answer URL |
-| [WhatsApp](whatsapp-setup.md) | Meta business verification, the setup script, templates, automatic messages, costs |
-| [Razorpay](razorpay-setup.md) | Keys, webhook, GST, plans and offers, test run, going live |
-| [Email deliverability](email-deliverability.md) | DKIM, SPF and DMARC for deskzen.in |
-
-Exotel, Google Calendar and Sarvam setup are in the [root README](../README.md).
-
-## Features for a business
-
-| Guide | Covers |
-|---|---|
-| [Overflow pilot](overflow-pilot.md) | Forwarding only missed calls from the clinic's own number, with carrier codes |
-| [Pilot metrics](pilot-metrics.md) | The exact formula behind every reported figure |
-| [Clinic features](clinic-features.md) | Booking by procedure length, no-show recovery, recalls, review requests |
-| [Practice software](practice-software.md) | Practo, Clinicia, Eka: front-desk confirmation and calendar import |
-| [Languages](languages.md) | What each language supports and what is still unverified |
-| [Translations to review](translations-review.md) | Kannada, Telugu and Tamil strings for a native speaker (generated; don't edit by hand) |
-| [Guardrails](guardrails.md) | What the assistant may say and do |
-
-## How calls work
-
-| Guide | Covers |
-|---|---|
-| [Turn-taking](architecture/turn-taking.md) | Interruptions and end of turn, in noise |
-| [Response latency](architecture/latency.md) | Where reply time goes, and early replies |
-| [Call termination](architecture/call-termination.md) | Making sure an ended call really ends |
-| [Noisy-room test](noisy-room-test.md) | Noise lab, synthetic noisy calls, real calls |
-| [Handset latency test](latency-handset-test.md) | Measuring what the caller actually hears |
-
-## Run and secure the platform
-
-| Guide | Covers |
-|---|---|
-| [Staging](staging-environment.md) | Isolated staging resources and deploys |
-| [Database migrations](database-migrations.md) | Migration rules, rollout and recovery |
-| [Browser authentication](authentication-security.md) | Sessions and browser security headers |
-| [Rate limiting](rate-limiting.md) | The rate-limiter Durable Object |
-| [Supply chain](supply-chain-security.md) | Dependency audits, SBOMs, secret scanning |
-
-## Compliance (India)
-
-- [DPDP and AI-call disclosure](compliance-india.md): what Avery does and what stays the business's job.
-- [Privacy notice template](privacy-notice-template.md): for the business to adapt and publish.
-
-These are implementation notes, not legal advice.
-
-## Pricing and sales
-
-- [Pricing](pricing.md): public copy, plans, margin check.
-- [Cost rates](cost-rates.md): provider rates in the code against list prices.
-- [Trust one-pager](sales/trust.md): privacy, phone lines and GST billing, for clinic owners.
-
-## Keeping these docs useful
-
-- Update an existing guide instead of adding a second one for the same thing, and list every guide here.
-- Describe what the code does today. Plans, review notes and superseded results belong in the pull request.
+- Add to an existing guide before creating a new one. State each fact in one place and link to it.
+- Describe what the code does today. Plans and review notes belong in the pull request.
 - Say plainly what hasn't been tested on a live service.
-- File paths are linked from code comments and the admin UI: search the repo before moving a file.
+- Code comments and the admin site mention these paths: search the repo before moving a file.
 - Never include credentials, customer data or unredacted production output.

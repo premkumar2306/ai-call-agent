@@ -4,7 +4,7 @@ import { Button, Card, Status } from './ui';
 
 // Settings → Business → Practice software: front-desk confirmation mode and
 // read-only calendar (ICS) import. Both off until turned on.
-// What each vendor supports: docs/practice-software.md.
+// What each vendor supports: docs/clinic-features.md.
 
 interface Data {
   software: string | null; confirmationMode: boolean; frontDeskPhone: string | null;
