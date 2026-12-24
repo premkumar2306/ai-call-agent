@@ -171,6 +171,20 @@ describe('booking questions for engine businesses', () => {
   });
 });
 
+describe('spoken replies for engine businesses', () => {
+  it('are shorter, and "in the name of" is the patient; other businesses and chat are unchanged', async () => {
+    const { buildAgentRules } = await import('../src/services/turn.service');
+    const { VERTICALS } = await import('../src/services/verticals');
+    const rules = (channel: 'voice' | 'chat', focused: boolean) => buildAgentRules('c', 'Clinic', channel, VERTICALS.clinic, 'en', 'Mogi', '', true, focused);
+    expect(rules('voice', true)).toContain('Under 25 words in all');
+    expect(rules('voice', true)).not.toContain('Under 35 words');
+    expect(rules('voice', true)).toContain("is the patient's name, not a doctor's");
+    expect(rules('voice', false)).toContain('Under 35 words in all');
+    expect(rules('voice', false)).not.toContain('offer one next step');
+    expect(rules('chat', true)).toBe(rules('chat', false));
+  });
+});
+
 describe('speaker lock and pause budget', () => {
   // The caller (speaker 0) asks; the agent answers; returns the harness mid-reply.
   const midReply = (extra: Partial<EngineOptions>) => {
