@@ -290,6 +290,9 @@ export class TurnTakingEngine {
     return !!this.opts.speakerLock && speaker !== undefined && this.mainSpeaker !== undefined && speaker !== this.mainSpeaker;
   }
 
+  /** A new STT socket numbers speakers from scratch: learn the main caller again from their next turn. */
+  resetSpeakers(): void { this.mainSpeaker = undefined; this.pendingSpeaker = undefined; }
+
   interim(text: string, conf?: number, speaker?: number): void {
     if (!text.trim()) return;
     const now = this.opts.now();

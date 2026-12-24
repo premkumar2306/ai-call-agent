@@ -1055,6 +1055,65 @@ async function engineRepeatedNoiseScenario(mocks, ducking = false) {
   }
 }
 
+// Speaker lock (sectors.speaker_lock): someone beside the caller, as loud as they are, talks over the reply. Off, their
+// words stop it (the control: proves the lock is what makes the difference); on, the reply carries on and only the caller stops it, also
+// after the speech socket reconnects and numbers the speakers afresh.
+async function engineSpeakerLockScenario(mocks, lock) {
+  const sc = SCENARIOS.find(x => x.key === 'us_twilio');
+  const n = `speaker lock ${lock ? 'on' : 'off'}`;
+  console.log(`\n▶ Turn-taking engine: someone near the caller talks, speaker lock ${lock ? 'on' : 'off'}`);
+  await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, turn_taking: 'engine', speaker_lock: lock });
+  mocks.faults.msPerWord = 350;   // real pace, so the reply is still playing when they talk
+  const NEARBY = 'Did you bring the old reports with you?';
+  const r = {};
+  try {
+    const sttBefore = mocks.log.stt.length, llmBefore = mocks.log.anthropic.length;
+    const call = await placeCall(mocks, {
+      carrier: 'twilio', number: sc.number, from: sc.from,
+      drive: async ({ voice, remainingMs }) => {
+        const talk = async (text, speaker, ms = 400) => { voice(-22); await sleep(ms); await mocks.say(text, { speaker }); await sleep(100); voice(undefined); };
+        const waitPlaying = async () => { for (let i = 0; i < 160 && remainingMs() < 1500; i++) await sleep(25); await sleep(800); };
+        const asked = text => mocks.log.anthropic.slice(llmBefore).some(a => a.lastUser.includes(text));
+        await talk('Tell me about your services please.', 0, 1200);
+        await waitPlaying();
+        await talk(NEARBY, 1);
+        await sleep(1800);
+        r.nearbyAnswered = asked(NEARBY);
+        r.playing = remainingMs() > 0;
+        if (!lock) return;
+        await talk('Wait, tell me about your services again.', 0);
+        await sleep(1500);
+        r.callerAnswered = asked('your services again');
+        // The new socket's labels: the caller is now speaker 1, the person beside them 0.
+        const sockets = mocks.log.stt.length;
+        mocks.dropStt();
+        for (let i = 0; i < 100 && mocks.log.stt.length === sockets; i++) await sleep(50);
+        await sleep(300);
+        await waitPlaying();
+        await talk('Actually I want to book an appointment.', 1);
+        await sleep(1500);
+        r.afterReconnect = mocks.log.stt.length > sockets && asked('book an appointment');
+      },
+    });
+    const diarize = mocks.log.stt.slice(sttBefore).at(-1)?.query.diarize;
+    if (!lock) {
+      check(n, 'off by default: no speaker labels are asked for', diarize === undefined, `diarize=${diarize}`);
+      check(n, 'the person nearby cuts the reply off and is answered (what the lock prevents)', r.nearbyAnswered, JSON.stringify(r));
+      return;
+    }
+    check(n, 'speaker labels are asked for', diarize === 'true', `diarize=${diarize}`);
+    check(n, 'the person nearby neither stops the reply nor is answered', !r.nearbyAnswered && r.playing, JSON.stringify(r));
+    check(n, 'the caller still stops it and is answered', r.callerAnswered, JSON.stringify(r));
+    check(n, 'after the speech socket reconnects with new labels, the caller can still interrupt', r.afterReconnect, JSON.stringify(r));
+    const td = await api('GET', `/admin/calls/${call.callSid}/turns`).catch(() => ({ turns: [] }));
+    const ignored = (td.turns ?? []).reduce((s, t) => s + (t.barge?.engine?.otherSpeaker ?? 0), 0);
+    check(n, 'the ignored words are counted on the call timeline', ignored >= 1, `${ignored}`);
+  } finally {
+    mocks.faults.msPerWord = 0;
+    await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, speaker_lock: false });
+  }
+}
+
 // A Sarvam (Hindi) business on the turn-taking engine: the call uses Sarvam's realtime socket, which streams
 // the carrier's µ-law as it arrives and reports partial words, and the engine answers and yields as on Deepgram.
 async function sarvamEngineScenario(mocks) {
@@ -2322,6 +2381,10 @@ try {
   if (!only || 'engine repeated noise'.includes(only)) {
     await engineRepeatedNoiseScenario(mocks);
     await engineRepeatedNoiseScenario(mocks, true);
+  }
+  if (!only || 'speaker lock'.includes(only)) {
+    await engineSpeakerLockScenario(mocks, false);
+    await engineSpeakerLockScenario(mocks, true);
   }
   if (!only || 'engine'.includes(only) || 'sarvam-realtime'.includes(only)) await sarvamEngineScenario(mocks);
   if (!only || 'speculative'.includes(only)) await speculativeScenario(mocks);
