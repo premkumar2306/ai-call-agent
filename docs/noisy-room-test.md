@@ -1,21 +1,21 @@
 # Noisy-room test (owner)
 
-Two checks: the noise lab against the **real** Deepgram STT on your Mac, and real phone calls in a noisy room. Do both before and after each turn-taking PR, and compare. Nothing here records or uploads audio or transcripts, and no keys are printed.
+Two checks: the noise lab against the **real** Deepgram STT on your Mac, and real phone calls in a noisy room. Do both before and after each turn-taking change, and compare. (Section 1b is an optional step in between.) Nothing here records or uploads audio or transcripts, and no keys are printed.
 
 ## 1. Noise lab with the real STT (`--real`)
 
-Needs: Node 20+, `espeak-ng` (`brew install espeak-ng`), and `DEEPGRAM_API_KEY` in the repo-root `.env` or in `worker/.dev.vars`. Add `SARVAM_API_KEY` there too for `--sarvam`.
+Needs: Node 22+, `espeak-ng` (`brew install espeak-ng`), and `DEEPGRAM_API_KEY` in the repo-root `.env` or in `worker/.dev.vars`. Add `SARVAM_API_KEY` there too for `--sarvam`.
 
 ```
 cd worker
 npm ci
-npm run noise:lab -- --real                    # Deepgram nova-3: today vs the engine, US and India settings
-npm run noise:lab -- --real --flux             # also Deepgram Flux (flux-general-en), today's Flux path
+npm run noise:lab -- --real                    # Deepgram nova-3: legacy rules vs the engine, US and India settings
+npm run noise:lab -- --real --flux             # also Deepgram Flux (flux-general-en)
 npm run noise:lab -- --real --sarvam           # also Sarvam Saaras (Hindi lines)
 npm run noise:lab -- --real --trials=2         # quicker, rougher
 ```
 
-What it does: the same mixed scenarios as the offline lab (hospital babble at 5 dB plus a quiet-room reference at 20 dB; caller speech, backchannels, interruptions, a 1.2 s pause, side talk, a question and a booking). The audio is streamed **in real time** through the production STT model and parameters. The policies (today's logic, and the engine once it lands) decide on the real results.
+What it does: the same mixed scenarios as the offline lab (hospital babble at 5 dB plus a quiet-room reference at 20 dB; caller speech, backchannels, interruptions, a 1.2 s pause, side talk, a question and a booking). The audio is streamed **in real time** through the production STT model and parameters. Both sets of rules (legacy and the engine) decide on the real results.
 
 If a key is missing, it stops at once with "noise:lab --real needs DEEPGRAM_API_KEY …".
 
@@ -28,7 +28,7 @@ If a key is missing, it stops at once with "noise:lab --real needs DEEPGRAM_API_
 
 Output (in `worker/test/noise-lab/report/`, gitignored):
 - `noise-lab-real.md`: the target table (false interruptions, yield within 300 ms, no reply in the pause, booking, overlap, reply latency) per policy, plus per-scenario detail.
-- `calibration-real.json`: what the real STT did, as numbers only. Per STT and condition: spurious words per minute without caller speech and their confidence; caller word recall and confidence; first interim after onset; endpoint delay and how often `speech_final` (not UtteranceEnd) closed the utterance. Compare it with the offline `calibration.json`. **Please send me `calibration-real.json` and `noise-lab-real.md`**: the emulator gets refitted from them (`stt-emulator.ts`, `DEFAULT_EMU`), and the offline CI numbers then stand for the real thing.
+- `calibration-real.json`: what the real STT did, as numbers only. Per STT and condition: spurious words per minute without caller speech and their confidence; caller word recall and confidence; first interim after onset; endpoint delay and how often `speech_final` (not UtteranceEnd) closed the utterance. Compare it with the offline `calibration.json`. The emulator (`DEFAULT_EMU` in `stt-emulator.ts`) is fitted to these numbers, so refit it if a new run differs. The last fit was in December 2026: see [turn-taking](architecture/turn-taking.md#evidence-from-the-noise-lab).
 
 ## 1b. Synthetic noisy calls through the full call path (local)
 
@@ -63,19 +63,20 @@ WORKER_URL=https://<worker> ADMIN_KEY=… npm run voice:report -- --business jas
 
 Note the interruptions, the clear times (caller speech → stop), withdrawn replies, first-audio gaps and the barge-in descriptors (voiced ms, confidence, noise floor). Run the same calls and the report before and after the change is switched on for the business, and keep the two reports side by side.
 
-## 3. Switching a business to the turn-taking engine (operator)
+## 3. Switching a business between the engine and the previous rules
 
-The engine is off for every business (`sectors.turn_taking` NULL = legacy) until an operator switches it on. Plan: jas_dental first, after the lab and a noisy-room test pass.
+Businesses on Deepgram use the engine unless switched off; businesses on Sarvam use the previous rules unless
+switched on ([which rules a business uses](architecture/turn-taking.md#which-rules-a-business-uses)).
 
-1. Deploy the PR (merging to `main` runs the D1 migration `0036_turn_taking.sql`, which adds the column, NULL everywhere).
-2. Before: place the noisy-room calls above and save `npm run voice:report -- --business jas_dental --days 1`.
-3. Switch on: Admin site → pick the business → **⚙ Settings** → **Assistant** tab → card "Language and voice" → **Turn-taking: New engine (beta)** → Save (hard-refresh if the dropdown is missing). Or with the operator API:
+1. Before: place the calls above and save `npm run voice:report -- --business jas_dental --days 1`.
+2. Admin site → pick the business → **Settings → Assistant → Language and voice → Turn-taking**: **Standard** is the
+   engine, **Previous behaviour** is the old rules. Or with the operator API:
    ```
    curl -X PUT "$WORKER_URL/admin/sectors/jas_dental/voice" -H "X-Admin-Key: $ADMIN_KEY" \
      -H 'Content-Type: application/json' -d '{"turn_taking":"engine"}'
    ```
-   It applies to the next call; calls in progress are unaffected.
-4. After: the same calls, and `voice:report` again. Per turn, `barge.engine` now holds pauses, resumes, confirmed interruptions, yield ms, line noise and SNR (numbers only).
-5. Switch back at any time: the same setting to **Standard**, or `{"turn_taking":"legacy"}`.
+   Use `"legacy"` for the previous rules, or `null` for automatic. It applies to the next call.
+3. After: the same calls, and `voice:report` again. Per turn, `barge.engine` holds pauses, resumes, confirmed
+   interruptions, yield ms, line noise and SNR (numbers only).
 
-What changes for a business on the engine: the reply pauses as soon as the caller audibly cuts in (about 0.1–0.3 s), and carries on from the last word boundary if it was only "haan" or noise. A real interruption stops the reply and gets answered. End-of-turn waits are set by one judge (questions about 0.15 s, unfinished sentences 1.2 s or more, longer on a noisy line). Speech that is too quiet to be the caller (someone beside them) no longer cuts the reply off.
+Ducking and early replies are on the same card. Test one change at a time, so you know what made the difference.

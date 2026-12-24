@@ -1,37 +1,75 @@
 # Documentation
 
-Use this page to find the right guide. The project overview and local-development
-instructions remain in the [root README](../README.md).
+Every guide in this folder, by task. The project overview, local development and feature
+reference are in the [root README](../README.md); working rules are in [CLAUDE.md](../CLAUDE.md).
 
-## Start here
+## Go live
 
-- [Production readiness](production-readiness.md) — services, secrets, health checks, and
-  the go-live sequence.
-- [First live calls](live-test-checklist.md) — end-to-end checks with real providers.
+| Guide | Use it to |
+|---|---|
+| [Production readiness](production-readiness.md) | See every outside service, its secrets and checks, the go-live order, and the scheduled jobs |
+| [First live calls](live-test-checklist.md) | Test each provider with a real account and a real phone |
 
-## Deployment and operations
+## Set up a provider
 
-- [Isolated staging environment](staging-environment.md)
-- [Database migration policy](database-migrations.md)
-- [Browser authentication security](authentication-security.md)
-- [Atomic rate limiting](rate-limiting.md)
-- [Supply-chain security](supply-chain-security.md)
+| Guide | Covers |
+|---|---|
+| [Plivo](plivo-setup.md) | Indian numbers, webhooks, the live check, the fallback answer URL |
+| [WhatsApp](whatsapp-setup.md) | Meta business verification, the setup script, templates, automatic messages, costs |
+| [Razorpay](razorpay-setup.md) | Keys, webhook, GST, plans and offers, test run, going live |
+| [Email deliverability](email-deliverability.md) | DKIM, SPF and DMARC for deskzen.in |
 
-## Provider setup
+Exotel, Google Calendar and Sarvam setup are in the [root README](../README.md).
 
-- [Plivo](plivo-setup.md) — Indian phone numbers and voice webhooks.
-- [WhatsApp](whatsapp-setup.md) — Meta business setup, webhooks, and templates.
-- [Razorpay](razorpay-setup.md) — subscriptions, payments, and billing webhooks.
+## Features for a business
 
-## India compliance
+| Guide | Covers |
+|---|---|
+| [Overflow pilot](overflow-pilot.md) | Forwarding only missed calls from the clinic's own number, with carrier codes |
+| [Pilot metrics](pilot-metrics.md) | The exact formula behind every reported figure |
+| [Clinic features](clinic-features.md) | Booking by procedure length, no-show recovery, recalls, review requests |
+| [Practice software](practice-software.md) | Practo, Clinicia, Eka: front-desk confirmation and calendar import |
+| [Languages](languages.md) | What each language supports and what is still unverified |
+| [Translations to review](translations-review.md) | Kannada, Telugu and Tamil strings for a native speaker (generated; don't edit by hand) |
+| [Guardrails](guardrails.md) | What the assistant may say and do |
 
-- [DPDP and AI-call disclosure](compliance-india.md)
-- [Privacy notice template](privacy-notice-template.md)
+## How calls work
 
-These documents summarize implementation considerations and are not legal advice.
+| Guide | Covers |
+|---|---|
+| [Turn-taking](architecture/turn-taking.md) | Interruptions and end of turn, in noise |
+| [Response latency](architecture/latency.md) | Where reply time goes, and early replies |
+| [Call termination](architecture/call-termination.md) | Making sure an ended call really ends |
+| [Noisy-room test](noisy-room-test.md) | Noise lab, synthetic noisy calls, real calls |
+| [Handset latency test](latency-handset-test.md) | Measuring what the caller actually hears |
 
-## Maintenance
+## Run and secure the platform
 
-- Keep setup instructions next to the system they describe and link them from this index.
-- Prefer updating an existing guide over creating a second document for the same workflow.
-- Never include credentials, access tokens, customer data, or unredacted production output.
+| Guide | Covers |
+|---|---|
+| [Staging](staging-environment.md) | Isolated staging resources and deploys |
+| [Database migrations](database-migrations.md) | Migration rules, rollout and recovery |
+| [Browser authentication](authentication-security.md) | Sessions and browser security headers |
+| [Rate limiting](rate-limiting.md) | The rate-limiter Durable Object |
+| [Supply chain](supply-chain-security.md) | Dependency audits, SBOMs, secret scanning |
+
+## Compliance (India)
+
+- [DPDP and AI-call disclosure](compliance-india.md): what Avery does and what stays the business's job.
+- [Privacy notice template](privacy-notice-template.md): for the business to adapt and publish.
+
+These are implementation notes, not legal advice.
+
+## Pricing and sales
+
+- [Pricing](pricing.md): public copy, plans, margin check.
+- [Cost rates](cost-rates.md): provider rates in the code against list prices.
+- [Trust one-pager](sales/trust.md): privacy, phone lines and GST billing, for clinic owners.
+
+## Keeping these docs useful
+
+- Update an existing guide instead of adding a second one for the same thing, and list every guide here.
+- Describe what the code does today. Plans, review notes and superseded results belong in the pull request.
+- Say plainly what hasn't been tested on a live service.
+- File paths are linked from code comments and the admin UI: search the repo before moving a file.
+- Never include credentials, customer data or unredacted production output.

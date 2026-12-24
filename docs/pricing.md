@@ -83,6 +83,8 @@ Not included above, and to be confirmed against real invoices before scaling:
 
 - the Indian number's monthly rental (Plivo/Exotel), WhatsApp template messages (Meta charges
   business-initiated conversations), Razorpay's ~2% per payment, Cloudflare;
+- provider list prices: [cost-rates.md](cost-rates.md) found that the Cartesia, Sarvam voice and
+  Deepgram Hindi rates used here are probably too low, so real margins may be thinner;
 - the telephony rate: `$0.006/min` is the table's placeholder for Plivo and Exotel. Check the
   carrier's India inbound rate card and set `BILLING_COST_RATES` if it differs;
 - real per-call mixes: the operator view (Billing → cost and margin) shows measured cost per minute

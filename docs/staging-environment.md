@@ -75,7 +75,7 @@ The workflow in `.github/workflows/deploy-staging.yml` performs these gates in o
 8. Builds Pages with the staging Worker URL, deploys it, and requires an HTTP 2xx response.
 
 Deployments are serialized and cannot be cancelled in progress. Migrations still must follow the
-expand-contract policy in `docs/database-migrations.md`; a successful staging migration does not make a
+expand-contract policy in [database-migrations.md](database-migrations.md); a successful staging migration does not make a
 destructive migration safe for production. Because D1 migrations are forward-only, correct failures
 with a new migration rather than rewriting a migration already applied to staging.
 

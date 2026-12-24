@@ -8,9 +8,9 @@ Before you start, in Settings set the test business's country to **India**, add 
 set your own mobile as the staff phone.
 
 ## Exotel (Indian number)
-1. Create the Exotel flow from the README: Voicebot applet → `https://<worker>/exotel/voicebot`,
+1. Create the Exotel flow from the [README](../README.md#exotel-setup): Voicebot applet → `https://<worker>/exotel/voicebot`,
    then Passthru → `/exotel/after-stream`, then Connect → `/exotel/connect`.
-2. Map the ExoPhone to the test business in Settings → Phone numbers.
+2. Map the ExoPhone to the test business in Operator → Phone numbers.
 3. Call it. You should hear "Thanks for calling", then the AI/recording notice, then the greeting.
    - [ ] The voice is clear, at normal speed, with no crackle. Crackle or chipmunk audio means a
      sample-rate mismatch; remove any `?sample-rate=` from the stream URL.
@@ -32,8 +32,7 @@ plivo-setup.md §7: book, cancel, transfer, and hang up early.
 2. Call and speak Hindi.
    - [ ] The notice and greeting are in Hindi, and the voice sounds natural.
    - [ ] "मुझे अपॉइंटमेंट बुक करना है" leads to a booking.
-   - [ ] "क्या मैं किसी से बात कर सकता हूँ?" transfers you. Before the e2e simulator's fix, this
-     was wrongly ignored as an echo.
+   - [ ] "क्या मैं किसी से बात कर सकता हूँ?" transfers you.
    - [ ] Try Hinglish (switching languages mid-sentence) and a noisy room.
 
 ## Razorpay billing (test mode first)

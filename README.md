@@ -33,7 +33,7 @@ Cloudflare Worker. There's no separate media-relay service to deploy or keep run
 |--------|-----------|
 | `worker/` | Cloudflare Worker — API, AI logic, Twilio webhooks, call-audio Durable Object |
 | `web/` | Cloudflare Pages — React admin dashboard |
-| [`docs/`](docs/README.md) | Setup, operations, compliance, and design-review documentation |
+| [`docs/`](docs/README.md) | Setup, features, call design, operations and compliance guides |
 | `.claude/commands/` | `/add-vertical` skill for Claude Code |
 
 ---
@@ -611,7 +611,7 @@ with `X-Admin-Key`). Everything is off for existing businesses; see
   messages and live KV history, strips personal fields from bookings (kept for aggregates), cancels
   upcoming ones and removes their calendar events. Both are logged in `data_requests`.
 - **Retention** (`retention_days`, NULL = keep): a daily Cron Trigger (`[triggers]` in
-  `wrangler.toml`, 21:17 UTC) deletes older transcripts and staff messages. Notice records are kept
+  `wrangler.toml`, 20:47 UTC) deletes older transcripts and staff messages. Notice records are kept
   at least 365 days; bookings are not touched.
 
 ### Billing (India)
@@ -823,7 +823,7 @@ curl -s -X POST "$WORKER/admin/resources" -H "X-Admin-Key: $KEY" -H 'Content-Typ
   `npx wrangler tail`. Unhandled errors are logged as JSON with a `requestId`, which is
   also returned to the client and in the `X-Request-Id` header.
 - **Health:** point an uptime monitor at `/health?deep=1` (returns 503 if D1 or KV fail).
-- **Cost guards:** per-IP/per-session KV rate limits on token minting, voice turns, STT/TTS
+- **Cost guards:** per-IP/per-session rate limits ([Durable Object](docs/rate-limiting.md)) on token minting, voice turns, STT/TTS
   proxies and transcript email; Anthropic calls time out after 20s with one retry.
 
 ### Voice latency tuning
@@ -854,6 +854,10 @@ sound. What the caller actually hears is measured with a handset recording:
 [docs/latency-handset-test.md](docs/latency-handset-test.md).
 
 ### Barge-in (caller talks over the assistant)
+
+Businesses on Deepgram use the turn-taking engine unless switched off:
+[docs/architecture/turn-taking.md](docs/architecture/turn-taking.md). The rest of this section describes the
+previous ("legacy") rules, still the default for Sarvam businesses.
 
 There is no "final-only" mode; three signals can stop the assistant, all through `bargeIn()` in
 `call-relay.ts`. **Default (verified in code): recognised words.** The assistant stops when an interim

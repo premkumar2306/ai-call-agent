@@ -5,9 +5,9 @@
 | English | `en` (default) | Deepgram or Sarvam `en-IN` | Cartesia or Sarvam | — | yes | yes | live |
 | Hindi | `hi` | Deepgram `hi` or Sarvam `hi-IN` | Sarvam, or Cartesia with a Hindi voice id | yes | yes | yes | live |
 | Hinglish | `hi-en` | Deepgram `multi` or Sarvam `hi-IN` codemix | as Hindi | yes | yes | yes | live |
-| **Kannada** | `kn` | **Sarvam `kn-IN`** only | **Sarvam `kn-IN`** only | yes | yes | yes | new: needs native review + live test |
-| **Telugu** | `te` | **Sarvam `te-IN`** only | **Sarvam `te-IN`** only | yes | yes | yes | new: needs native review + live test |
-| **Tamil** | `ta` | **Sarvam `ta-IN`** only | **Sarvam `ta-IN`** only | yes | yes | yes | new: needs native review + live test |
+| **Kannada** | `kn` | **Sarvam `kn-IN`** only | **Sarvam `kn-IN`** only | yes | yes | yes | needs native review + live test |
+| **Telugu** | `te` | **Sarvam `te-IN`** only | **Sarvam `te-IN`** only | yes | yes | yes | needs native review + live test |
+| **Tamil** | `ta` | **Sarvam `ta-IN`** only | **Sarvam `ta-IN`** only | yes | yes | yes | needs native review + live test |
 
 Set per business in Settings → Assistant → Voice (`PUT /admin/sectors/:key/voice`). Picking
 Kannada, Telugu or Tamil selects Sarvam for both directions, and the API refuses any other
@@ -17,7 +17,9 @@ stays on English, including the US business.
 ## What each language gets
 
 - **Speech:** Sarvam streaming STT `language-code=kn-IN|te-IN|ta-IN`, `mode=transcribe`; Sarvam
-  TTS `language_code` the same (`stt-sarvam.ts`, `tts-sarvam.ts`).
+  TTS `language_code` the same (`stt-sarvam.ts`, `tts-sarvam.ts`). A Sarvam business switched to the
+  turn-taking engine uses the realtime socket instead (`stt-sarvam-realtime.ts`, `saaras:v4`), which
+  hasn't been checked on real calls.
 - **Prompt rules** (`languageRules` / `chatLanguageRules`): reply in the caller's language, switch
   to English when they do, native script only (never romanised), polite clinic tone, "we" for the
   clinic, and numbers, prices, times and dates written as digits ("₹1,500", "4:30", "12 November").
@@ -27,8 +29,8 @@ stays on English, including the US business.
 - **DPDP disclosure:** AI + transcription notice at the start of every call, plus the WhatsApp
   notice.
 - **Turn-taking:** backchannel, floor-holder and dangling-word lists in each script.
-- **WhatsApp:** all 7 template families (confirmation, reminder, cancellation, missed call,
-  recall, no-show, review request) with Meta language codes `kn`, `te`, `ta`, and the automatic
+- **WhatsApp:** all 9 template families (confirmation, confirmation with calendar link, reminder,
+  cancellation, missed call, after every call, recall, no-show, review request) with Meta language codes `kn`, `te`, `ta`, and the automatic
   replies (opt-out/opt-in, unsupported media…). Dates use `kn-IN` / `te-IN` / `ta-IN` locale data
   plus the words for "today" and "tomorrow".
 - **WhatsApp voice notes:** Deepgram language detection (`detect_language=true`).
@@ -41,8 +43,8 @@ stays on English, including the US business.
   languages, and Bulbul's docs list Kannada, Telugu and Tamil among its 11 languages
   ([Bulbul model page](https://docs.sarvam.ai/api/getting-started/models/bulbul),
   [TTS: set the language](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/how-to/set-the-language.md),
-  [STT streaming](https://docs.sarvam.ai/api-reference/speech-to-text/transcribe/ws)). This session
-  couldn't open docs.sarvam.ai (blocked by the network policy), so the exact code table wasn't read.
+  [STT streaming](https://docs.sarvam.ai/api-reference/speech-to-text/transcribe/ws)). The exact code table
+  hasn't been read.
   **Verify with one live call per language** (the Sarvam check under Operator → Integrations
   confirms the key only).
 - **Translations:** every string is listed in [translations-review.md](translations-review.md) for a

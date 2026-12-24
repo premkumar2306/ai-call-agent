@@ -1,15 +1,15 @@
 # Cost rates: what the code assumes vs. list prices
 
 Source of the code values: `worker/src/services/billing/pricing.ts` (`DEFAULT_COST_RATES`), tunable with `BILLING_COST_RATES`.
-Checked 2026-11-20 from a sandbox that could reach only the Anthropic pricing page directly; everything else is from
-web-search summaries of vendor and third-party pages and is marked **UNVERIFIED** (no vendor page read). No code value was changed.
+Checked 2026-11-20. Only the Anthropic pricing page was read directly. Everything else comes from web-search summaries and is
+marked **UNVERIFIED**: open the vendor page before relying on it.
 
 | Rate | Code value | Current list price | Source | Status |
 |---|---|---|---|---|
 | FX ₹/$ | 88 | Not checked | n/a | UNVERIFIED (set it to the rate you want; override `usdToInr`) |
-| Twilio per minute | $0.0085 | Not read (Twilio blocked) | https://www.twilio.com/en-us/voice/pricing/us | UNVERIFIED |
-| Exotel per minute | $0.006 (≈ ₹0.53) | Not read (Exotel blocked) | https://exotel.com/pricing/ | UNVERIFIED |
-| Plivo per minute | $0.006 | Not read (Plivo blocked) | https://www.plivo.com/voice/pricing/in/ | UNVERIFIED |
+| Twilio per minute | $0.0085 | Not read | https://www.twilio.com/en-us/voice/pricing/us | UNVERIFIED |
+| Exotel per minute | $0.006 (≈ ₹0.53) | Not read | https://exotel.com/pricing/ | UNVERIFIED |
+| Plivo per minute | $0.006 | Not read | https://www.plivo.com/voice/pricing/in/ | UNVERIFIED |
 | Carrier rounding | every started minute, all carriers | Not read | carrier pricing pages | UNVERIFIED (Twilio and Exotel/Plivo may bill per second or 60/1 pulses; confirm in your contract) |
 | Deepgram nova-3, English streaming | $0.0077/min | $0.0077/min regular; $0.0048/min limited-time promo (search summary of Deepgram's page) | https://deepgram.com/pricing | MATCH to the regular rate, UNVERIFIED (page not read). Code ignores the promo, so it overstates while the promo lasts |
 | Deepgram nova-3, Hindi / Hinglish (`hi`, `multi`) | $0.0077/min (same rate) | Multilingual $0.0092/min regular, $0.0058 promo (search summaries) | https://deepgram.com/pricing | LIKELY MISMATCH (code ~16% low for Hindi/Hinglish on Deepgram), UNVERIFIED |
@@ -24,10 +24,9 @@ web-search summaries of vendor and third-party pages and is marked **UNVERIFIED*
 
 ## Summary
 Verified 3 (Anthropic models). Matched but unverified 2. Likely mismatched 3 (Deepgram Hindi, Cartesia, Sarvam TTS v3). Unverified 7.
-Changes made to `pricing.ts`: none (the mismatches rest on search summaries, not a vendor page I could read).
-To fix them once confirmed, no deploy is needed: set `BILLING_COST_RATES`, for example
+`pricing.ts` still has the old values, because the mismatches rest on search summaries.
+Once confirmed, fix them without a code change: set `BILLING_COST_RATES`, for example
 `{"ttsPerCharByProvider":{"cartesia":0.0000392,"sarvam":0.0003409}}` (₹30 per 10K chars at ₹88/$).
-Hosts to allow in the session network to finish the check: deepgram.com, docs.cartesia.ai, docs.sarvam.ai, www.twilio.com, exotel.com, www.plivo.com.
 
 ## Models in use (from code config)
 | Part | Provider and model | Where |
@@ -35,6 +34,7 @@ Hosts to allow in the session network to finish the check: deepgram.com, docs.ca
 | STT, English | Deepgram `nova-3` (or `DG_MODEL`, e.g. a `flux-*` model) | `stt-deepgram.ts`, `voice-providers.ts` |
 | STT, Hindi/Hinglish on Deepgram | `nova-3` (flux never used) | `voice-providers.ts` |
 | STT, Sarvam | `saaras:v3` (or `SARVAM_STT_MODEL`) | `stt-sarvam.ts` |
+| STT, Sarvam on the turn-taking engine | `saaras:v4` (or `SARVAM_RT_STT_MODEL`) | `stt-sarvam-realtime.ts` |
 | TTS, Cartesia | `sonic-3.5` (or `CARTESIA_MODEL_ID`) | `tts-cartesia.ts` |
 | TTS, Sarvam | `bulbul:v3` (or `SARVAM_TTS_MODEL`) | `tts-sarvam.ts` |
 | AI | `claude-haiku-5-5` (or `VOICE_MODEL`) | `config.ts` |

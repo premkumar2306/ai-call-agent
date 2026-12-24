@@ -10,7 +10,7 @@ Goal: DKIM, SPF and DMARC all pass for mail sent from `premkumar@deskzen.in`. DK
    - `selector1._domainkey` → `selector1-deskzen-in._domainkey.<tenant>.onmicrosoft.com`
    - `selector2._domainkey` → `selector2-deskzen-in._domainkey.<tenant>.onmicrosoft.com`
 
-PowerShell alternative (Exchange Online module; *verify against Microsoft docs, not checked from the sandbox*):
+PowerShell alternative (Exchange Online module; not tested, so check it against the Microsoft docs):
 ```
 Connect-ExchangeOnline
 New-DkimSigningConfig -DomainName deskzen.in -Enabled $false   # only if none exists

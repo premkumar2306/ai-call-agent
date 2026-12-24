@@ -10,9 +10,8 @@ them. What's supported, exactly:
 | **Eka Care** | **Yes, a documented developer API** ([developer.eka.care](https://developer.eka.care/api-reference/doc-tool/appointment-api/getting-started)): appointment slots, booking and appointments by date; plus a JS SDK and an MCP server. It needs client credentials from Eka. The published endpoint paths differ between pages ([slots reference](https://developer.eka.care/api-reference/doc-tool/appointment-api/get-appointment-slots)). | — | Front-desk confirmation mode. **No Eka adapter yet:** it should be built against a sandbox account with credentials, once the endpoint paths are confirmed with Eka (ekaconnect@eka.care). Until then, nothing calls Eka. |
 | **Any software with an iCal / ICS feed, or Google Calendar** | — | ICS (RFC 5545) or Google Calendar | **Read-only availability import** (below), or the existing Google Calendar connection (Calendar page), which already blocks busy times. |
 
-Research date 16 Nov 2026 (web search; docs.plivo.com and docs.sarvam.ai were unreachable from
-this session, the vendor sites above were not opened directly, so recheck before telling a clinic
-"supported"). **Avery never scrapes or uses an undocumented API.**
+Researched 16 Nov 2026 by web search. The vendor sites were not opened directly, so recheck before
+telling a clinic "supported". **Avery never scrapes or uses an undocumented API.**
 
 ## The safe default: front-desk confirmation mode
 

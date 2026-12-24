@@ -24,11 +24,11 @@ also invites them to reply privately to the clinic. A "quick rating first, then 
 - All three use `sendEventMessage`: the approved WhatsApp template on the business's number,
   free text inside the 24-hour window, else SMS when Twilio SMS is set up. A patient who replied
   STOP (`messaging_consent`) gets nothing (`skipped:opted_out`). Synthetic callers are skipped.
-- New template families, with en / hi / Hinglish bodies in `whatsapp-templates.ts`:
+- Template families, with bodies in all six languages (`whatsapp-templates.ts`, `indic-languages.ts`):
   `avery_recall`, `avery_missed_appointment`, `avery_review_request`. Create them from Operator →
   WhatsApp → Templates, and choose them as each event's template once Meta approves them. Until
-  then SMS is used. **The Hindi and Hinglish wording needs review by a native speaker**
-  (see the translations list that comes with the languages work).
+  then SMS is used. **The Hindi, Hinglish, Kannada, Telugu and Tamil wording needs review
+  by a native speaker** ([languages.md](languages.md#verification-status)).
 - They run from the **hourly cron** (`17 * * * *`) via `runClinicFollowUps`, at most 200 per run per
   type. Each booking is claimed (`no_show_sent_at` / `review_sent_at` / `recall_sent_at`) before
   sending, so each message goes once. Visits marked more than 7 days ago are never messaged, so

@@ -69,7 +69,7 @@ by the cron string.
 | Cron (UTC) | Jobs | Safe to re-run? |
 |---|---|---|
 | `47 20 * * *` (daily, 02:17 IST) | data-retention sweep, month-end overage billing, dunning notices, weekly pilot summary (Mondays, opt-in) | Yes: each is idempotent |
-| `17 * * * *` (hourly) | clinic follow-ups (recalls, no-show recovery, review requests; per-business switches), WhatsApp appointment reminders (2–24 h ahead, for businesses that turned them on), WhatsApp number health and quality alerts | Yes: each booking is claimed before its reminder is sent; alerts go once per drop |
+| `17 * * * *` (hourly) | clinic follow-ups (recalls, no-show recovery, review requests; per-business switches), calendar-feed (ICS) busy-time import, WhatsApp appointment reminders (2–24 h ahead, for businesses that turned them on), WhatsApp number health and quality alerts | Yes: each booking is claimed before its reminder is sent; alerts go once per drop |
 
 The hourly trigger exists because reminders have to go out about 24 hours before each
 appointment, and appointments start at any hour. With nothing turned on it does one D1 query and,
@@ -83,8 +83,8 @@ the clock.
 - Templates, event choices, number health: **Operator → WhatsApp** (see
   [whatsapp-setup.md §9](whatsapp-setup.md#9-templates-reminders-and-missed-call-follow-ups)).
   The health card also sits under **Operator → Integrations**.
-- Per business: **Settings → WhatsApp** (owners) turns reminders and missed-call follow-ups on.
-  Both are off by default.
+- Per business: **Settings → WhatsApp** (owners) turns on reminders, missed-call follow-ups,
+  a message after every call, and calendar links in confirmations. All are off by default.
 - Limits: each reminder run handles up to 200 bookings; more are picked up the next hour (the
   2–24 h window allows catch-up). Meta's own daily limit per number is shown as the tier in
   number health; a new number starts at 250 business-initiated conversations a day.

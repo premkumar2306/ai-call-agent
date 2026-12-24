@@ -40,7 +40,7 @@ pre-rendered audio store, every greeting and filler is synthesized), `barge_in`,
   20–30 cm from phone A, in a quiet room. Record at 16 kHz or better.
 - A scripted caller: you reading the lines below, or the lines played from a laptop speaker into phone A.
 - The operator key (`ADMIN_KEY`) and the API base URL.
-- Node 18+. WAV recordings work as-is; MP3/M4A need `ffmpeg` installed (or convert to WAV first).
+- Node 22+. WAV recordings work as-is; MP3/M4A need `ffmpeg` installed (or convert to WAV first).
 - A test business with `dtmf_input` off (the default), so the sync digit is ignored by the agent.
   Do not use `0`: it asks for staff.
 
