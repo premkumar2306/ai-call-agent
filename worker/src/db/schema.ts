@@ -37,6 +37,7 @@ export const sectors = sqliteTable('sectors', {
   speculativeStart: integer('speculative_start', { mode: 'boolean' }).notNull().default(false), // 0037: start the reply during the end-of-turn hold
   ducking: integer('ducking', { mode: 'boolean' }).notNull().default(false), // 0040: lower the voice, not silence it, while a sound is judged
   shortAnswers: integer('short_answers', { mode: 'boolean' }).notNull().default(false), // 0043: one word can answer a question or an offer of times
+  autoHangup: integer('auto_hangup', { mode: 'boolean' }).notNull().default(true), // 0044: hang up once the caller is done and the goodbye has played
   kind:         text('kind'),                 // clinic | salon | auto_shop… (onboarding wizard)
   dtmfInput:    integer('dtmf_input', { mode: 'boolean' }).notNull().default(false), // keypad digits as answers (0028)
   assistantName: text('assistant_name'),      // spoken name (0018); null = "Avery"

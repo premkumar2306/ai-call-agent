@@ -39,3 +39,24 @@ export function parseEpoch(v: unknown): number | undefined {
   const t = Date.parse(v);
   return Number.isFinite(t) ? Math.floor(t / 1000) : undefined;
 }
+
+const ASKS_TO_END = /\b(disconnect|hang up|(end|cut) (the|this) call|good ?bye|bye)\b/i;
+const NOT_ENDING = /\b(don'?t|do not|not yet|why|did|didn'?t|before|wait)\b/i;
+const CLOSING = /\b(no|nope|nothing|thanks?|(that'?s|that is) (it|all|fine)|i'?m (good|done|fine)|all (good|set|done))\b/i;
+const FAREWELL = /\b(good ?bye|bye|take care|see you|have an? \w+ (day|evening|night|weekend|one)|(thanks|thank you) for calling)\b/i;
+
+const ANYTHING_ELSE = /\b(anything|something) (else|more)\b|\bany (other|more) (help|questions?)\b|\b(need|want) any (more )?help\b/i;
+/** Nothing but a "no" or a thank-you: "No, thank you", "Nope, that's all, thanks so much". */
+const ONLY_DECLINES = /^(no|nope|nah|nothing|else|thanks?|you|thats|that|is|it|all|fine|im|good|done|okay|ok|so|very|much|for|now|today|bye|\s)+$/;
+
+/** The caller is done and nothing is left to answer: they asked us to end the call, declined more help, or closed
+ *  ("Thank you", "That's it") and got a goodbye. `asked` is what we said before. English only: calls in other
+ *  languages keep the silence goodbye. */
+export function conversationOver(caller: string, reply: string, lang: string, asked = ''): boolean {
+  const c = caller.replace(/\u2019/g, "'").trim(), r = reply.trim();
+  if (lang !== 'en' || !r || r.includes('?') || c.includes('?') || c.split(/\s+/).length > 12) return false;
+  if (NOT_ENDING.test(c)) return false;
+  const bare = c.toLowerCase().replace(/'/g, '').replace(/[^a-z\s]/g, ' ').trim();
+  const declined = ANYTHING_ELSE.test(asked) && /\b(no|nope|nah|nothing|thats|that is)\b/.test(bare) && ONLY_DECLINES.test(bare);
+  return declined || ASKS_TO_END.test(c) || (CLOSING.test(c) && FAREWELL.test(r));
+}

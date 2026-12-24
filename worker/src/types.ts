@@ -58,6 +58,8 @@ export interface SectorMeta {
   ducking?: boolean;
   /** Engine: a one-word answer cuts in while the reply asks something or offers times (0043); only present when on. */
   shortAnswers?: boolean;
+  /** Hang up once the caller is done and the goodbye has played (0044); on unless a business turns it off. */
+  autoHangup?: boolean;
   // Runaway-call guards (0032). Absent = defaults: 20 s silence → "still there?", 10 s → second nudge, 10 s → goodbye, 5 min cap.
   silencePromptSec?: number;
   silenceHangupSec?: number;
