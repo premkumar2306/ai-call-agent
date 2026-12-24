@@ -51,8 +51,6 @@ export const INDIA_DENTAL: ClinicPreset = {
   dpdp: { aiDisclosure: true, disclosureText: null },
 };
 
-export const PRESETS: Record<string, ClinicPreset> = { [INDIA_DENTAL.id]: INDIA_DENTAL };
-
 /** Business key from a lead slug: lowercase, underscores (matches the keys sign-up makes). */
 export function businessKey(slug: string): string {
   return slug.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48);
