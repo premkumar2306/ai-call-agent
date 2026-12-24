@@ -16,6 +16,7 @@
     "db:validate": "node scripts/validate-migrations.mjs",
     "simulate-call": "node scripts/simulate-call.mjs",
     "e2e": "node e2e/run.mjs",
+    "conversation-test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON e2e/run.mjs conversation",
     "whatsapp-setup": "node scripts/whatsapp-setup.mjs",
     "preflight": "node scripts/preflight.mjs",
     "plivo:verify": "node scripts/plivo-verify.mjs",

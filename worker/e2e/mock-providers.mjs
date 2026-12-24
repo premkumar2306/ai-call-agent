@@ -30,6 +30,9 @@ export async function startMocks({ port = 0 } = {}) {
   // Faults a scenario switches on: refuse the next N speech-socket upgrades, fail the next N
   // voice requests, slow every model reply.
   const faults = { sttRefuse: 0, ttsFail: 0, llmDelayMs: 0, ttsDelayMs: 0, msPerWord: 0 };
+  // Who answers for the AI model instead of the scripted brain below (e2e/conversation.mjs): `forward(body, req, res)`
+  // passes the call's requests on to the real API; `decide(request)` is another script.
+  const model = { forward: null, decide: null };
   // Plivo account contents for GET Number/ and Application/:id/ (set by the run).
   const plivo = { numbers: [], apps: {} };
 
@@ -45,7 +48,9 @@ export async function startMocks({ port = 0 } = {}) {
       }
       if (host === 'api.anthropic.com' && path === '/v1/messages') {
         if (faults.llmDelayMs) await sleep(faults.llmDelayMs);
-        return anthropic(JSON.parse(body), res, log);
+        const parsed = JSON.parse(body);
+        if (model.forward && parsed.stream) return model.forward(body, req, res);
+        return anthropic(parsed, res, log, model.decide ?? decide);
       }
       if (host === 'ics.mock.test') {
         // A practice-software calendar export: today (IST) is fully booked.
@@ -212,7 +217,7 @@ export async function startMocks({ port = 0 } = {}) {
   }
 
   return {
-    url, log, say, cough, faults,
+    url, log, say, cough, faults, model,
     /** The provider drops the open speech socket (no close frame), as a network failure would. */
     dropStt: () => stt?.ws.terminate(),
     /** The mock's stored Razorpay subscription, to change its status as Razorpay would. */
@@ -294,8 +299,8 @@ function decide(req) {
   return say('Sure, I can help with that. Would you like to book a consultation?', 'ज़रूर, मैं मदद कर सकती हूँ। क्या आप अपॉइंटमेंट बुक करना चाहेंगे?');
 }
 
-function anthropic(req, res, log) {
-  const d = decide(req);
+function anthropic(req, res, log, brain) {
+  const d = brain(req);
   const lastMsg = (req.messages ?? []).at(-1);
   const lastUser = Array.isArray(lastMsg?.content) ? lastMsg.content.map(b => b.text ?? '').join(' ') : String(lastMsg?.content ?? '');
   log.anthropic.push({ lastUser, model: req.model, stream: !!req.stream, decision: d.tool ?? 'text', toolResult: d.toolResult, tools: (req.tools ?? []).length, at: Date.now() });

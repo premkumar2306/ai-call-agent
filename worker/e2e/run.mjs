@@ -2300,7 +2300,8 @@ let worker;
 try {
   console.log(`mocks on ${mocks.url}; starting the Worker on ${BASE} …`);
   worker = await startWorker(mocks.url);
-  for (const s of SCENARIOS) {
+  // `conversation` brings its own clinic; the others' would leave a cached list of businesses without it.
+  for (const s of only === 'conversation' ? [] : SCENARIOS) {
     await setupBusiness({ key: s.key, name: s.name.split(' over ')[0], country: s.country, phone: s.staffPhone, number: s.number, provider: s.carrier, voice: s.voice });
   }
   if (!only || 'whatsapp'.includes(only)) {
@@ -2311,6 +2312,11 @@ try {
   }
   // The Razorpay scenario bills the Exotel business's call minutes, so `-- razorpay` places that call too.
   for (const s of SCENARIOS) if (!only || s.name.toLowerCase().includes(only) || s.carrier === only || (only === 'razorpay' && s.key === 'in_exotel') || only === 'latency') await callScenario(mocks, s);
+  // Whole conversations with the real AI model: costs money and needs a key, so only by name (npm run conversation-test).
+  if (only === 'conversation') {
+    const { conversationScenarios } = await import('./conversation.mjs');
+    await conversationScenarios({ mocks, placeCall, api, sql, check, wrangler, state: STATE, workerKey: SECRETS.ANTHROPIC_API_KEY }, process.argv.slice(3));
+  }
   if (!only || 'plivo'.includes(only)) await plivoScenario(mocks);
   if (!only || 'latency'.includes(only)) await latencyApiScenario();
   // These test the legacy rules with transcript-only STT mocks (no caller audio): the US business runs them on legacy.
