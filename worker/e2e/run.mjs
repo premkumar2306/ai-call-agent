@@ -282,7 +282,15 @@ function voiceFrame(db) {
   return out;
 }
 
+// The test businesses close at 11:59pm, so in the last minute of their day staff can't be reached and a transfer is
+// refused: a call that would run into it waits for midnight (Chicago, or India, whose half hour is 18:29 UTC).
+const nearMidnight = (now = new Date()) => ['America/Chicago', 'Asia/Kolkata'].some(timeZone => {
+  const [h, m, s] = now.toLocaleTimeString('en-GB', { timeZone }).split(':').map(Number);
+  return h === 23 && m * 60 + s >= 58 * 60 + 30;
+});
+
 async function placeCall(mocks, { carrier, number, from, lines = [], hangUpEarly = false, drive, wsQuery = '', ignoreClose = false }) {
+  while (nearMidnight()) await sleep(1000);
   const c = CARRIERS[carrier];
   const callSid = `${carrier === 'twilio' ? 'CA' : ''}e2e${Date.now()}${Math.floor(Math.random() * 1000)}`;
   const streamSid = `MZe2e${Date.now()}`;
