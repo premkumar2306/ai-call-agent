@@ -46,7 +46,7 @@ export function render(data, secretNames) {
     lines.push(`✗ Not ready. Blockers:`);
     for (const b of data.readiness.blockers) lines.push(`    - ${b.name}: ${b.reason}`);
   }
-  lines.push('', 'Then follow docs/live-test-checklist.md for the live call, WhatsApp and billing tests.');
+  lines.push('', 'Then follow docs/production-readiness.md ("First live tests") for the live call, WhatsApp and billing tests.');
   return lines.join('\n');
 }
 

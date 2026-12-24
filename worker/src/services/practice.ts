@@ -11,7 +11,7 @@
 //    off by default: busy times block slots exactly like Google Calendar's.
 //    Nothing is written back to the practice software.
 //
-// No vendor API is called: see docs/practice-software.md for what each
+// No vendor API is called: see docs/clinic-features.md for what each
 // vendor documents publicly.
 
 import { eq } from 'drizzle-orm';
@@ -187,7 +187,7 @@ function icsTime(value: string, params: string, defaultTz: string): { at: number
  * Busy intervals from an ICS feed: VEVENTs with DTSTART and DTEND (or
  * DURATION in hours/minutes, or all-day). Cancelled and "free" (TRANSPARENT)
  * events are skipped. Recurring events (RRULE) count only their first
- * occurrence; see docs/practice-software.md.
+ * occurrence; see docs/clinic-features.md.
  */
 export function parseIcs(text: string, defaultTz: string, from: number, to: number): BusyInterval[] {
   const out: BusyInterval[] = [];

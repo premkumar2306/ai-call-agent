@@ -13,8 +13,7 @@ before you rely on it.
 | [DPDP Rules, 2025](https://www.meity.gov.in/static/uploads/2025/11/53450e6e5dc0bfa85ebd78686cadad39.pdf) (G.S.R. 846(E), notified 13/14 Nov 2025; link as listed by secondary sources) | Rule 3: notice must stand on its own, in clear and plain language, with an itemised list of the personal data and the purpose of each, and say how to withdraw consent, exercise rights and complain to the Data Protection Board. Rule 8: erase data when no longer needed; r.8(3) keep personal data, traffic data and processing logs for **at least one year** for the purposes in the Seventh Schedule. Rule 14: publish how people exercise their rights; answer grievances within **90 days**. | Rules 3, 5–16, 22–23 apply **18 months after notification (around May 2027)**; Board provisions apply now |
 | TRAI [Telecom Commercial Communications Customer Preference Regulations (TCCCPR), 2018](https://www.trai.gov.in/) and amendments | Commercial calls and messages must go through registered headers/templates on the operators' DLT platform; unsolicited commercial communication is penalised. A draft third amendment ([consultation, 13 March 2026](https://www.trai.gov.in/sites/default/files/2026-03/Draft_CP_13032026_0.pdf)) treats automated / artificial-voice (A2P) calls as a declared category; reports say the final amendment was notified on 18 Sept 2026. | Applies to **outbound** commercial calls. We could not confirm from TRAI's site whether the final text requires an in-call "this is an AI" statement; treat it as good practice |
 
-The primary texts could not be fetched while writing this (network-restricted environment), so the
-summary relies on these secondary sources — verify against the Gazette:
+This summary relies on secondary sources, not the primary texts. Verify it against the Gazette:
 [SCC Online summary of the Rules](https://www.scconline.com/blog/post/2025/12/26/digital-personal-data-protection-rules-2025-key-highlights/),
 [PwC news alert](https://www.pwc.in/research-insights/news_alert/regulatory-insights/meity-notifies-digital-personal-data-protection-rules-2025.html),
 [Wikipedia: DPDP Rules 2025](https://en.wikipedia.org/wiki/Digital_Personal_Data_Protection_Rules,_2025),
@@ -46,15 +45,17 @@ Admin UI: **Settings → Privacy & data**. API: `/admin/privacy/:businessType/*`
   notes and address from their bookings but keeps the booking (service, price, time, status) for
   your records; cancels their upcoming bookings and removes them from your connected calendar.
   Notice records are kept as the audit trail but unlinked from the caller. Each export and erasure
-  is logged in `data_requests`.
+  is logged in `data_requests`. API: `POST /admin/privacy/:business/export {phone}` and
+  `POST /admin/privacy/:business/erase {phone, confirm: true}`.
 - **Retention.** Set how many days to keep transcripts and staff messages; a daily job
-  (Cloudflare Cron Trigger, 21:17 UTC / 02:47 IST) deletes older ones. Notice records are kept for
+  (Cloudflare Cron Trigger, 20:47 UTC / 02:17 IST) deletes older ones. Notice records are kept for
   at least 365 days. Empty = keep (the default).
 - **No audio recordings.** Avery streams call audio for speech recognition and does not store it.
   The transcript is the record of the call. (The speech-to-text, text-to-speech and AI model
   providers process audio/text on Avery's behalf — list them in your privacy notice.)
-- **Inbound only.** Avery answers calls and messages people start. It does not place outbound or
-  promotional calls.
+- **No outbound calls.** Avery answers calls people make; it does not place calls. It can send
+  WhatsApp or text messages about a booking, a missed call, a recall or a review. Apart from booking
+  confirmations and cancellations, each is off until the business turns it on, and STOP ends them.
 
 ## What remains the business's responsibility
 

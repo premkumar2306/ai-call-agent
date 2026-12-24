@@ -39,7 +39,7 @@ export async function checkEmailAuth(domain, resolver = dns) {
     const name = `${selector}._domainkey.${domain}`;
     const targets = await lookup(() => resolver.resolveCname(name));
     add(`DKIM ${selector}`, targets.length > 0, true, targets.length ? `CNAME -> ${targets[0]}` : `${name} returns nothing`,
-      `Add CNAME ${name} (DNS only, no proxy) with the value shown in Defender > Email authentication settings > DKIM. See docs/email-deliverability.md.`);
+      `Add CNAME ${name} (DNS only, no proxy) with the value shown in Defender > Email authentication settings > DKIM. See docs/operations.md.`);
   }
 
   const mx = await lookup(() => resolver.resolveMx(domain));

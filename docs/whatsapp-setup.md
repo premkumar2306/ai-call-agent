@@ -9,7 +9,7 @@ This guide takes about an hour of your time, plus a few days of waiting for Meta
 your business.
 
 You need:
-- a laptop with Node.js 20 or newer, and this project checked out;
+- a laptop with Node.js 22 or newer, and this project checked out;
 - a phone number for WhatsApp that is **not** already used in the WhatsApp or WhatsApp
   Business app (or that you are willing to move off it, see step 3);
 - your business documents (step 1).
@@ -151,18 +151,44 @@ answers as another's.
 Avery replies in the business's language from **Settings → Voice**: English, Hindi (हिंदी,
 Devanagari) or Hinglish. Voice notes are transcribed in that language too.
 
-## 8. Send a test message
+## 8. Test it
 
-```bash
-npm run whatsapp-setup -- --test-to "+91 98450 12345"
-```
+Run these from `worker/`, on a test business. `npm run whatsapp-setup -- --dry-run` should end with no ✗.
 
-You receive Meta's **hello_world** template. Reply "Hi, I'd like to book an appointment":
-- for an Indian business, the first reply is the AI/privacy notice (sent once per customer),
-  then the answer;
-- book a slot, and check the booking appears in the Calls tab.
-
-Why a template? See the next step.
+1. `npm run whatsapp-setup -- --test-to <your WhatsApp number>`, then reply to Meta's
+   **hello_world** message. (It is a template because of the rule in step 9.)
+   - [ ] For an Indian business, the first reply is the AI/privacy notice, then the answer. Your
+     next message gets no second notice.
+   - [ ] Blue ticks appear on your message, and "typing…" shows while Avery writes.
+   - [ ] "I'd like to book an appointment" → times offered → "the first one works" → booked. The
+     booking shows in the Calls tab, with your WhatsApp number as the callback.
+   - [ ] A voice note ("Can I book for tomorrow?") gets a sensible answer.
+   - [ ] A photo with no caption gets a polite "please type it" reply; a location pin is understood.
+   - [ ] In a Hindi business (Settings → Voice → Hindi) the replies are in Devanagari.
+   - [ ] "STOP" (and, in a second test, "बंद करो") gets the unsubscribe confirmation. Writing again
+     still gets answers, but no reminders arrive until you send "START".
+2. Admin → Billing → usage shows one WhatsApp conversation for the day.
+3. Optional, after a `booking_confirmation` template is approved and `WA_CONFIRMATION_TEMPLATE` is set:
+   - [ ] Book by **phone call** from a number that hasn't messaged on WhatsApp for 24 hours. The
+     WhatsApp confirmation arrives as the template.
+4. Templates, reminders and follow-ups (after step 9; use a test business):
+   - [ ] Operator → WhatsApp → Message templates: **Create Avery's template** for Reminder and
+     Missed call. Each shows English, Hindi and Hinglish as *pending*, then *approved* (seconds
+     after Meta approves, if `message_template_status_update` is subscribed; else **Sync from Meta**).
+   - [ ] Choose them in the dropdowns; the event shows **Sending on WhatsApp**.
+   - [ ] Settings → WhatsApp (as the owner): the number shows, the previews read correctly in the
+     business's language, and both switches start off. Turn both on.
+   - [ ] Book by phone for **tomorrow**, at least 12 hours ahead, from a phone that hasn't messaged
+     on WhatsApp for 24 hours. About 24 hours before the slot (or **Send due reminders now**
+     once it is inside 24 hours), the reminder template arrives. Running it again sends nothing.
+   - [ ] Unset the reminder template (choose *None*), book another slot, and run reminders: an
+     SMS arrives instead (if Twilio SMS is set up).
+   - [ ] Call the business and hang up during the greeting: the "we missed your call" template
+     arrives within a minute. A second call the same week doesn't send another.
+   - [ ] Reply "STOP" to the template, then run reminders for another booking: nothing arrives,
+     on WhatsApp or SMS. "START" resumes.
+   - [ ] Operator → WhatsApp → Number health: quality, daily limit, display name and "last
+     message: just now" are shown for the number.
 
 ## 9. Templates, reminders and missed-call follow-ups
 
@@ -193,18 +219,21 @@ and **`phone_number_quality_update`** (quality drops are picked up at once).
 
 ### 9.3 Create the templates (Operator → WhatsApp → Message templates)
 
-For each event, press **Create Avery's template**. It sends one **Utility** template to Meta in
-three languages:
+For each event, press **Create Avery's template**. It sends a **Utility** template to Meta in
+English, Hindi, Hinglish, Kannada, Telugu and Tamil:
 
-| Event | Template name | Languages |
-|---|---|---|
-| Booking confirmation | `avery_booking_confirmation` | `en`, `hi`, and `avery_booking_confirmation_hinglish` in `en` |
-| Reminder, 24 hours before | `avery_appointment_reminder` | same pattern |
-| Cancellation | `avery_booking_cancellation` | same pattern |
-| Missed call: "reply here" | `avery_missed_call` | same pattern |
+| Event | Template name |
+|---|---|
+| Booking confirmation | `avery_booking_confirmation` |
+| Booking confirmation with address and calendar link | `avery_booking_calendar` |
+| Reminder, 24 hours before | `avery_appointment_reminder` |
+| Cancellation | `avery_booking_cancellation` |
+| Missed call: "reply here" | `avery_missed_call` |
+| After every call: "thank you for calling" | `avery_call_followup` |
+| Recall, missed appointment, review request ([clinic features](clinic-features.md)) | `avery_recall`, `avery_missed_appointment`, `avery_review_request` |
 
 Hinglish is written in Latin script and Meta has no language code for it, so it is a separate
-template name in English. Every body names the business, says what it's about, and ends with
+template name in English, ending in `_hinglish`. Every body names the business, says what it's about, and ends with
 "Reply STOP to opt out" (in Hindi: "मैसेज बंद करने के लिए STOP लिखें"). You can see the
 wording under **Wording**, or create your own with **Create a custom template** (Avery checks
 Meta's rules first: no parameter at the very start or end, parameters numbered in order, an
@@ -225,24 +254,32 @@ Until an event has a chosen, approved template:
 |---|---|
 | Booking confirmation / cancellation | SMS, exactly as before (and the legacy `WA_CONFIRMATION_TEMPLATE`, if set) |
 | Reminder | SMS if Twilio SMS is set up, otherwise skipped and logged |
-| Missed-call follow-up | skipped and logged (`[wa:missed_call:…]` in `wrangler tail`) |
+| Missed-call follow-up, message after every call | skipped and logged (`[wa:missed_call:…]`, `[wa:call_followup:…]` in `wrangler tail`) |
+| Confirmation with calendar link | the plain confirmation goes out instead |
 
 Once a confirmation/cancellation template is chosen, a customer gets it on WhatsApp **instead
 of** SMS, with SMS as the fallback if WhatsApp can't be used (no number, not approved, or sending fails).
 
-### 9.5 Owners turn reminders and follow-ups on (Settings → WhatsApp)
+### 9.5 Owners turn automatic messages on (Settings → WhatsApp)
 
-Both are **off** for every business until its owner (or the operator) turns them on:
+All are **off** for every business until its owner (or the operator) turns them on:
 
 - **Appointment reminders.** An hourly job sends one reminder per booking, 23–24 hours before
   it. A missed hour is caught up by the next, up to 2 hours before the appointment. Bookings
   made less than 12 hours ahead get none: they just got a confirmation. Each booking is marked
   before it is sent, so it is never reminded twice.
+  Each run sends up to 200; the rest go the next hour. An operator can run it by hand: **Operator → WhatsApp →
+  Send due reminders now**.
 - **Missed-call follow-up.** When a caller hangs up before saying anything, the call is cut short
   (their last words went unanswered, or it lasted under 20 seconds), or the assistant took a
   message, the caller gets the `avery_missed_call` template inviting them to continue on
   WhatsApp. It is never sent after a booking or a transfer to staff, and at most once per caller
   per business every 7 days.
+- **WhatsApp after every call.** Each caller gets one `avery_call_followup` message, at most once
+  a day. Skipped if the call made a booking (that sends a confirmation) or already got a missed-call
+  follow-up.
+- **Calendar link in booking confirmations.** The confirmation adds the clinic's address and a link to
+  save the visit to Google Calendar.
 
 The page also shows the business's WhatsApp number (read-only) and a preview of each message in
 the business's language.

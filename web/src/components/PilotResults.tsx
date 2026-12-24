@@ -5,7 +5,7 @@ import { Button, Card } from './ui';
 // Home → "Assistant results": answer rate, recovered bookings, transfer rate
 // (and no-show rate once tracked), computed by the Worker from real calls and
 // bookings only. No data → "No calls yet", never sample figures.
-// Formulas: docs/pilot-metrics.md.
+// Formulas: docs/overflow-pilot.md.
 
 interface Metrics {
   calls: number; answered: number; answerRate: number | null; overflowCalls: number; afterHoursCalls: number;

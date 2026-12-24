@@ -179,7 +179,7 @@ export async function sendPreflight(sender, check = checkEmailAuth) {
     const result = await check(domain);
     if (!result.blocked) return { skip: false };
     const failed = result.checks.filter((item) => item.blocker && !item.ok).map((item) => item.name).join(', ');
-    return { skip: true, message: `Email auth preflight failed for ${domain} (${failed}); batch skipped, nothing sent. See docs/email-deliverability.md.` };
+    return { skip: true, message: `Email auth preflight failed for ${domain} (${failed}); batch skipped, nothing sent. See docs/operations.md.` };
   } catch (error) {
     return { skip: true, message: `Email auth preflight could not run for ${domain} (${error.message}); batch skipped, nothing sent.` };
   }

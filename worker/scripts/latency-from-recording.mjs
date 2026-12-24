@@ -5,7 +5,7 @@
 //
 // recording.wav : the handset's audio during the call (WAV; MP3/M4A work if ffmpeg is installed).
 // turns.json    : GET /admin/calls/<callSid>/turns for that call.
-// The first DTMF digit pressed at call start is the sync marker (see docs/latency-handset-test.md).
+// The first DTMF digit pressed at call start is the sync marker (see docs/architecture/latency.md).
 
 import { readFileSync } from 'node:fs';
 import { findBursts, findDtmf, formatTable, loadAudio, perTurn, turnsOf } from './latency-from-recording-lib.mjs';

@@ -76,12 +76,8 @@ and address under **Billing details**.
 
 ## 6. Plans and offers
 
-Plans live in the database: prices in paise, **excluding GST**. Two plans are seeded:
-
-| Plan id | Name | Price (excl. GST) | Included | After that | Trial | Role |
-|---|---|---|---|---|---|---|
-| `in_clinic` | **Clinic** (headline, `isFeatured`) | ₹4,999/month (₹5,898.82 incl. 18% GST) | 800 minutes | ₹6/minute | 14 days | Most clinics (migration 0022) |
-| `in_starter` | Starter | ₹2,999/month (₹3,538.82 incl. GST) | 300 minutes | ₹7/minute | 14 days | Single-chair clinics (migration 0016) |
+Plans live in the database: prices in paise, **excluding GST**. Two are seeded, **Clinic** (`in_clinic`) and
+**Starter** (`in_starter`). Their prices, minutes and the founding offer are in [pricing.md](pricing.md#plans-in-the-code).
 
 Neither exists in Razorpay until you sync it. **Sync both** (once in test mode, again in live mode):
 
@@ -117,9 +113,6 @@ free period (`freeDays`, which replaces a shorter trial; Razorpay's first charge
 end with `start_at`) and waive the plan's setup fee (`waiveSetupFee`). Seats are capped
 (`maxRedemptions`) and claimed atomically.
 
-Seeded by migration 0022: **`FOUNDING25`**: first 25 clinics, Clinic plan only, free setup and the
-first month free (30 days).
-
 ```sh
 curl $W/admin/billing/offers -H "$H"                                   # every offer with seats used
 curl -X POST $W/admin/billing/accounts/<business>/offer -H "$H" -H 'content-type: application/json' -d '{"code":"FOUNDING25"}'
@@ -132,30 +125,35 @@ One offer per business.
 
 ## 7. Test-mode run
 
-With **test** keys:
+Use **test** keys until every box is ticked. The same flow runs against a local stand-in with
+`cd worker && npm run e2e -- razorpay`.
 
-1. Sync both plans (step 6). Create a test business as an owner and pick **Clinic** with the
-   `FOUNDING25` code on the last signup step. Its Billing page shows **Free trial: 30 days left**,
-   the founding offer, and **Included minutes used: 0 of 800**.
-2. **Subscribe** opens Razorpay Checkout. Pay with:
-   - **UPI:** `success@razorpay` succeeds and `failure@razorpay` fails.
-   - **Card:** use a card from Razorpay's *Test card details* page that supports recurring
-     payments (any future expiry, any CVV, OTP page: Success).
-   Billing then shows **Subscribed**, with the next charge at the trial's end.
-3. Close Checkout without paying. You see "Nothing was charged".
-4. In the Dashboard, open the subscription. Test mode lets you trigger charges and failures:
-   - A failed charge marks Billing **Payment failed**, the owner gets an email, and the next
-     action becomes **Update payment**.
-   - After `BILLING_GRACE_DAYS`, or at once if Razorpay halts the subscription, minutes beyond the
-     plan pause. Calls are still answered.
-5. A successful charge produces an invoice under Settings → Billing → **Invoices** and emails it.
-6. Month end: the daily cron (02:17 India time) adds last month's extra minutes as an add-on on
-   the next charge. To run it by hand:
+1. Keys, webhook secret, `BILLING_SUPPLIER_GSTIN` set; webhook added with the events listed there.
+2. Operator → Plans & billing: both plans are synced (step 6), and Starter is the plan new businesses start on.
+   - [ ] The US business still shows **Billing off** in the all-businesses table.
+3. Trial: create a test business as an owner.
+   - [ ] With Clinic and the `FOUNDING25` code: **Free trial: 30 days left**, 0 / 800 minutes. For the rest, use Starter:
+   - [ ] Settings → Billing shows **Free trial: 14 days left**, 0 / 300 minutes, and **Subscribe**.
+4. Checkout: Subscribe, then close the window.
+   - [ ] "Nothing was charged". Subscribe again and pay with `failure@razorpay`: Razorpay's reason is shown.
+   - [ ] Pay with `success@razorpay` (or a card from Razorpay's *Test card details* page that supports recurring payments): **Subscribed**, next charge on the trial's end date.
+5. Usage: make two short calls and one in-app test call.
+   - [ ] Minutes go up by the calls only. The operator's Cost per call shows the test call with ₹0 revenue.
+6. Failed payment: fail a charge from the Razorpay Dashboard (test mode).
+   - [ ] **Payment failed**, with the grace date; the owner gets one email; **Update payment** opens Razorpay's page.
+   - [ ] A call during this time is answered normally. After `BILLING_GRACE_DAYS`, or at once if Razorpay halts the
+     subscription, minutes beyond the plan pause; calls are still answered.
+7. Recovery: let the retry succeed (or pay through Update payment).
+   - [ ] Back to **Subscribed**. An invoice appears under **Invoices** and arrives by email.
+   - [ ] The invoice has the right GST: CGST + SGST if the billing GSTIN is in your state, else IGST. Its number is `AVY/<FY>/…`.
+8. Month end: the daily cron (02:17 India time) adds last month's extra minutes to the next charge. By hand:
    `curl -X POST $W/admin/billing/close-period -H "$H" -H 'content-type: application/json' -d '{"period":"2026-11"}'`
-7. **Cancel subscription** keeps the subscription active until the paid period ends, then it
-   shows **Cancelled**.
-
-The same flow is automated, against a local Razorpay stand-in, in `cd worker && npm run e2e -- razorpay`.
+   - [ ] Extra minutes show **Added to next invoice**, and the add-on is on the subscription in the Dashboard.
+9. Plan change: Upgrade (starts now); Downgrade (shows "Moves to … at the end of this period").
+10. Cancel: **Cancel subscription**.
+    - [ ] "Cancels at period end", no next charge; after the period (or cancelling in the Dashboard) it shows **Cancelled**.
+11. Switch to live keys (step 8) and repeat steps 4 and 7 with a real ₹ payment, then refund it in the Dashboard.
+    - [ ] The invoice shows the refund.
 
 ## 8. Going live
 

@@ -72,7 +72,7 @@ export function renderReport(name: string, label: string, m: PilotMetrics): stri
 table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:8px;border-bottom:1px solid #e3e6ec;vertical-align:top}
 .n{color:#5b6475;font-size:13px}@media (prefers-color-scheme:dark){body{background:#12151c;color:#e6e9ef}th,td{border-color:#2a303c}.n{color:#9aa3b2}}</style></head>
 <body><h1>${esc(name)}</h1><p>${esc(label)}. Figures come from real calls and bookings, updated live. Read-only.</p>${body}
-<p class="n">Formulas: docs/pilot-metrics.md. Shared by the clinic; they can turn this link off at any time.</p></body></html>`;
+<p class="n">Formulas: docs/overflow-pilot.md. Shared by the clinic; they can turn this link off at any time.</p></body></html>`;
 }
 
 publicReportRouter.get('/:token', async (c) => {

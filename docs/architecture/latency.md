@@ -1,59 +1,166 @@
 # Response latency: caller stops → first audio
 
-Status: measured 5 Dec 2026. First item (speculative start) is being built behind a per-business flag, off by default.
+How long a caller waits for a reply, where the time goes, and how early replies shorten it.
+To measure what the caller hears on a real handset, see the
+[handset test](#handset-test-what-the-caller-actually-hears).
 
-## Measurement (production D1, read-only, last 14 days)
+## Where the time goes
 
-`call_turn_metrics`, every business. Times are ms after the STT end-of-speech signal (Sarvam `END_SPEECH`, Deepgram `speech_final`). No transcripts were read.
+Production, 5 December 2026: 59 turns over 14 days, one business (jas_dental on Twilio), all on the
+legacy turn-taking rules. Milliseconds after the speech recognizer's end-of-speech signal.
+**This predates the turn-taking engine and early replies**, so use it as a baseline, not as today's figure.
 
-The sample is small: **59 turns, one business** (jas_dental: IN, Twilio). 45 turns were Sarvam STT + Sarvam TTS (Hindi), 14 were Deepgram + Cartesia (English). `sectors.turn_taking` is NULL for all 12 businesses, so the TurnTakingEngine's hold is **0 in production**: no turn ran through it.
-
-| Part | All p50 / p90 | Sarvam (45) | Deepgram (14) |
+| Part | All p50 / p90 | Sarvam (45 turns) | Deepgram + Cartesia (14 turns) |
 |---|---|---|---|
-| End signal → transcript (`t_final`) | 125 / 1021 | **931 / 1578** | 0 / 400 |
-| Transcript → first phrase (`t_first_phrase − t_final`) | 494 / 969 | 477 / 585 | **861 / 1138** |
-| First phrase → first TTS byte | 369 / 662 | 388 / 802 | 140 / 152 |
-| First TTS byte → first sent | 0 / 0 | 0 / 0 | 0 / 0 |
+| End signal → transcript | 125 / 1021 | 931 / 1578 | 0 / 400 |
+| Transcript → first phrase from the model | 494 / 969 | 477 / 585 | 861 / 1138 |
+| First phrase → first voice byte | 369 / 662 | 388 / 802 | 140 / 152 |
+| First voice byte → sent | 0 / 0 | 0 / 0 | 0 / 0 |
 | **End signal → first audio** | **1428 / 2497** | **1665 / 2504** | **1013 / 2497** |
 
-Also: prompt cache read share p50 99% (6 turns with no cache read: first turns); input ~5.6k tokens; model `claude-haiku-5-5` on every turn; fillers sent on 2 turns; 26 of 59 turns ended `interrupted`; 8 turns used a tool (first audio p50 1528).
+What it showed:
 
-### What the numbers include that they don't name
+- The largest part under our control was our own wait to be sure the caller had finished (about
+  400–900 ms on most turns), not the model or the voice.
+- Prompt caching works: 99% of input tokens were read from cache at the median.
+- The clock started at the recognizer's signal, so the recognizer's own silence wait came on top.
 
-jas_dental is an India business, so it gets the automatic "patient" tuning (`call-relay.ts`): Deepgram endpointing 700 ms and a 500 ms settle hold (`PATIENT_SETTLE_MS`). The adapters also hold a transcript that looks unfinished (900 ms) and, on Deepgram, a statement (400 ms, `DG_STATEMENT_HOLD_MS`). These holds run inside the STT adapters before `onTranscript`, and **no column records them**, so:
+## Early replies (speculative start)
 
-- Sarvam's 931 ms "STT final" is Sarvam's own transcription time **plus** our 500 ms settle (and 900 ms incomplete hold on some turns: the p90).
-- Deepgram's endpointing (250–700 ms per turn, `endpointing_ms`) is before the clock starts, so the caller waits that long **in addition** to the 1013 ms shown.
-- Where Deepgram's statement/incomplete hold lands (in `t_final` or after it) needs a `hold_ms` stamp to say; it is the likely reason its transcript → phrase (861) is far above Sarvam's (477) with the same model and cache.
+Per business, off by default (`sectors.speculative_start`, migration 0037). On for `jas_dental`. Switch:
+**Settings → Assistant → Language and voice**, or `PUT /admin/sectors/:key/voice {"speculative_start": true}`.
 
-So the largest single block we control is **our own end-of-turn hold** (≈400–900 ms on most turns), not the LLM or TTS. Send time is zero; prompt caching is already working.
+While Avery waits to be sure the caller has finished, it already starts the reply:
 
-## Plan, ranked by gain
+1. The model runs and the first voice request is sent. Nothing plays, no tool runs, and nothing is
+   written to the conversation.
+2. The wait ends with the same words → the reply is adopted and its audio plays (`[spec] adopted`).
+3. The caller carries on, the words change, or 5 s pass → the reply is dropped (`[spec] discarded`).
 
-1. **Speculative start through the hold** (~400–500 ms off p50, every provider). When the adapter (or the engine) starts holding a transcript, start the LLM and the first TTS on it straight away, but play nothing. If the hold releases with the same text, play what is ready. If the caller continues, abort the request and drop the audio; nothing enters history. Same for Flux `EagerEndOfTurn` / a confident complete-looking Deepgram interim (the engine already withdraws on continuation). Cost: wasted tokens when the caller continues (cheap: 99% cache read). Flag `sectors.speculative_start`, off by default. Adds `call_turn_metrics.hold_ms` so the hold becomes visible. **First PR.**
-2. **Short acknowledgement when nothing is ready ~600 ms after the end signal** (Sarvam's residual ~430 ms transcription time, tool turns). Content-agnostic ("Okay." / "जी।"), only after enough voiced speech, cancelled if the caller resumes, not on consecutive turns. Reuse PR #127's KV audio cache; #127 is open and conflicts with main, and its filler waits 700 ms after the *transcript*, which on Sarvam is ~1.6 s after the caller stopped. Needs #127 merged (or rebased) first.
-3. **Retune "patient" for jas_dental** (config, owner decision). 700 ms endpointing + 500 ms settle was set for noisy rooms; the engine (`turn_taking='engine'`) replaces both with 150 / 450 / 1200 ms by turn shape. Turning it on is the cheapest large gain but changes turn-taking in noise; try on staging/handset first.
-4. **Sarvam TTS first byte** (388 / 802 ms vs Cartesia 140 / 152): Sarvam's streaming TTS socket, if it is faster than per-chunk HTTP. Needs keys → staging.
-5. **Prompt and response shape**: cache is already 99%, so the remaining lever is a shorter first clause (≤ 6 words) so `popFirstChunk` flushes sooner. Expected ≤ 100–150 ms.
-6. **Cartesia WebSocket** (streaming text in, audio out, word timestamps): measured Cartesia first byte is already 140 ms p50, so the latency gain is ≤ ~100 ms. Worth doing for word timing (coordinate with the word-level timing workstream), not for latency. Needs keys → staging.
+It never starts while the assistant is speaking, on echo, or on filler words alone. The cost is some
+wasted tokens when the caller continues. It works with the turn-taking engine and with the legacy rules.
 
-Also worth knowing: the clock starts at the STT end signal, so it never shows Deepgram endpointing or Sarvam's VAD tail. A caller-side number needs either a handset recording or a VAD stamp from the media stream.
+Not measured yet: how often replies are adopted rather than discarded on real calls, and whether a voice
+provider cuts off a stream left unread during the wait.
 
-## How speculation works per provider (PR #146)
+## Reading the numbers
 
-Common path (`call-relay.ts`): when an STT adapter *starts* holding a finished transcript it calls `onTentative(text)`. The relay runs a normal turn on it behind a gate: the model runs and the first TTS request is sent, but no audio plays, no tool runs and nothing enters history. Same text released → the gate opens and the ready audio plays (`[spec] adopted`). Caller continues (`onTentativeCancel`), different text, or 5 s without a release → the requests are aborted and the turn is dropped from metrics (`[spec] discarded (why)`). Never while the agent is speaking, on echo or filler-only words, or in engine mode.
+- Per call: `GET /admin/calls/:callSid/turns`. Percentiles: `GET /admin/latency?business=&from=&to=`.
+- `hold_ms` is how long the finished transcript was held, where the recognizer adapter measured it.
+- On the engine, the reply time in the admin UI counts from the caller's last sound (`barge.quietMs`).
+  Older turns count from the recognizer's signal, so the two aren't directly comparable.
 
-| | Sarvam STT | Deepgram nova-3 | Deepgram Flux |
-|---|---|---|---|
-| End-of-speech contract | VAD `END_SPEECH`, then one final transcript (~430 ms); no interims | interims, `speech_final` after endpointing (700 ms patient), `UtteranceEnd` | `EagerEndOfTurn` → `TurnResumed` / `EndOfTurn` |
-| Turns held (so speculated) | every turn on patient (500 ms settle; 900 ms dangling) | 4+ word statements (400 ms) and dangling ones (900 ms); short answers aren't held | none (no adapter hold) |
-| Speculation starts | at the transcript | at `speech_final` when a hold starts | not wired yet (would be `EagerEndOfTurn`) |
-| Cancelled by | `START_SPEECH` (VAD: noise can cancel) or a new transcript | an interim with words or `SpeechStarted` | `TurnResumed` |
-| Expected gain | ~500 ms, nearly every turn | ~400 ms on held turns, 0 on short ones | up to the endpointing delay |
-| Tested | unit + e2e | code read only: needs staging | — |
+## Ideas not built
 
-Not recovered: Sarvam's own ~430 ms transcription time (only the acknowledgement item hides it) and Deepgram's endpointing before `speech_final` (needs interim or Flux speculation).
+- A short acknowledgement ("Okay.") when nothing is ready about 600 ms after the caller stops.
+- Sarvam's streaming voice socket, if it beats one request per sentence (388 ms at the median).
+- A shorter first clause in replies, so the first phrase is ready sooner.
+- A Cartesia WebSocket: mostly for word timings, since its first byte is already at 140 ms.
 
-TTS: Cartesia `/tts/bytes` and Sarvam `/text-to-speech/stream` are both one POST per sentence with streamed audio. The relay sends the POST during the hold and reads the body only once the gate opens, so first-byte time (Cartesia ~140 ms, Sarvam ~390 ms p50) is hidden in the hold; a discard aborts via `AbortSignal`. A Cartesia WebSocket would change this to cancelling a context on a long-lived socket and gating incoming frames: it needs its own speculation test. Untested: whether a provider cuts off a stream left unread for up to 900 ms (staging).
+## Handset test: what the caller actually hears
 
-Follow-ups: Flux `EagerEndOfTurn` speculation; speculation in engine mode; Deepgram unit/e2e coverage and a staging run measuring adoption vs. discard.
+The server records a timeline for every turn (`GET /admin/calls/:callSid/turns`, p50/p90/p95 at
+`GET /admin/latency`). Those numbers stop at the carrier's socket. This test measures the rest: a
+recorder next to a real handset on a real call, compared turn by turn with the server's own numbers.
+
+### What the server stamps mean
+
+All times are ms from **t=0 = the moment the speech-to-text service reported the end of the caller's
+speech** (`end_signal` says which signal: Deepgram `speech_final` / `utterance_end` / `stable`, Sarvam
+`END_SPEECH`). That is *after* the endpointing wait (`DG_ENDPOINTING_MS`, default 250 ms), so the
+caller finished speaking earlier than t=0.
+
+| Field | Meaning |
+|---|---|
+| `t_final` | final transcript delivered (includes any hold for an unfinished sentence) |
+| `tools[]` | each tool call: name, start, end, ok |
+| `t_first_phrase` | first speakable phrase out of the model stream |
+| `t_first_tts` | first TTS audio bytes received |
+| `t_first_sent` | first audio frame written to the carrier socket |
+| `t_playback_done` | **playback finished (carrier-confirmed)** |
+| `t_first_filler_sent` | a "one moment" filler went out before the real reply (if any) |
+
+**`t_playback_done` is not when the first sound became audible.** It is when the carrier told us it
+had finished playing the reply's last chunk (Twilio `mark` echo, Exotel `mark` echo, Plivo
+`playedStream` for the checkpoint we place after each chunk). It is null for an interrupted reply.
+Neither it nor `t_first_sent` says when the caller first *heard* anything: carrier buffering and the
+network sit between them and the handset. That gap is what this test measures.
+
+Counters per turn: `stt_audio_s` (caller audio sent to STT since the previous turn began),
+`tts_chars`, `reply_used_cached_audio` / `audio_cache` (always false/null today: the code has no
+pre-rendered audio store, every greeting and filler is synthesized), `barge_in`, `stt_provider`,
+`tts_provider`, `llm_model`. Each turn also logs one JSON line, `{"evt":"turn.timeline",...}`, for
+`wrangler tail`.
+
+### What you need
+
+- A handset (phone A) to call the line, speaker on, **keypad tones on** (Settings → Sounds → Dial pad / Keypad tones).
+- A recorder that hears phone A's speaker and the room: a second phone's voice memo app is fine. Put it
+  20–30 cm from phone A, in a quiet room. Record at 16 kHz or better.
+- A scripted caller: you reading the lines below, or the lines played from a laptop speaker into phone A.
+- The operator key (`ADMIN_KEY`) and the API base URL.
+- Node 22+. WAV recordings work as-is; MP3/M4A need `ffmpeg` installed (or convert to WAV first).
+- A test business with `dtmf_input` off (the default), so the sync digit is ignored by the agent.
+  Do not use `0`: it asks for staff.
+
+### Procedure
+
+1. Start the recording.
+2. Call the line from phone A on speaker. As soon as the call connects, press **5** once. This is the
+   sync marker: the server stamps the digit's arrival and the recorder hears the tone.
+3. Let the greeting finish. Then say each line, and **stay silent until the reply has finished plus
+   about 3 seconds** (do not talk over it; that would be a barge-in turn, not a latency turn):
+   1. "Hi, I'd like to book an appointment."
+   2. "Tomorrow morning, please."
+   3. "The first one works."
+   4. "Thank you, that's all."
+   Say each line at a normal pace, in one breath, ending clearly (no trailing "um").
+4. Hang up. Stop the recording. Wait about 10 seconds: the turn rows are written after the call.
+5. Find the call and fetch its timeline:
+   ```
+   API=https://<your worker>      BUSINESS=<business key>
+   SID=$(curl -s -H "X-Admin-Key: $ADMIN_KEY" $API/admin/transcripts/$BUSINESS | jq -r '.data[0].callSid')
+   curl -s -H "X-Admin-Key: $ADMIN_KEY" $API/admin/calls/$SID/turns > turns.json
+   ```
+6. Run the comparison:
+   ```
+   cd worker
+   node scripts/latency-from-recording.mjs /path/to/recording.wav ../turns.json
+   ```
+7. Repeat on each carrier (Twilio, Exotel, Plivo) and, if you can, on mobile and landline handsets.
+   Five or more calls per carrier before drawing conclusions: one call is an anecdote.
+
+### Reading the table
+
+```
+turn  heard ms  server ms  diff ms  endpointing  diff − endpointing
+1     1180      610        570      250          320
+```
+
+- **heard**: the caller stopped speaking → the first audible sound of the reply, both measured in the
+  recording (simple energy threshold, gaps under 300 ms bridged).
+- **server**: the server's `t_first_sent − t_speech_end` for the same turn.
+- **diff** = heard − server. It contains (a) the endpoint wait the server does not count, shown in the
+  `endpointing` column when known, and (b) the carrier and network delay in both directions plus the
+  handset's audio path. **diff − endpointing** is the best estimate of (b). It is an estimate:
+  STT also takes a few ms after the endpoint, and the handset's speaker adds ~20–50 ms.
+- A note instead of numbers means the script could not find that turn's caller speech or reply. It
+  never guesses.
+
+### How the alignment works, and where it can be wrong
+
+The first DTMF tone in the recording is matched to the server's timestamp for that digit (`sync_dtmf_at`),
+which maps each turn's server time onto the recording. That only picks *which* sound bursts belong to
+which turn; the heard latency is measured entirely inside the recording, so a small alignment error
+(the digit's own uplink delay, ~100–300 ms) does not change it.
+
+Limits: it is an energy detector, not speech recognition. Room noise, the caller talking over the
+reply, a reply that starts with a very quiet word, or speaker echo can produce a wrong burst; check
+the note column and rerun in a quieter room. If a recording has no detectable DTMF tone, the script
+says so and stops.
+
+### Developer check
+
+`cd worker && npx vitest run test/latency-from-recording.test.ts` generates a synthetic recording
+(noise, a DTMF 5, two caller lines, two replies at known offsets) and checks the detection and the
+per-turn numbers against it.
