@@ -18,6 +18,7 @@ export interface EngineHost {
   spokenRecently(): string;      // for echo detection
   lastAudioEndAt(): number;
   heardAsked(): boolean;         // the reply heard so far asked a question
+  heardOffer?(): boolean;        // ...or is offering times to choose from (shortAnswers)
   askedMany?(): boolean;         // ...and that question asked for more than one thing
   pause(): boolean;              // stop audio, keep the position; false if nothing to pause
   resume(): void;                // carry on from the last word boundary
@@ -35,6 +36,8 @@ export interface EngineOptions {
   /** Speaker labels (diarization): only the main caller (the speaker of the first turn) can cut the agent off.
    *  Anyone may still take a turn while the agent is quiet, so two people booking together both work. */
   speakerLock?: boolean;
+  /** While the reply asks something or offers times, one word is an answer: "book it", "no", "tomorrow", a name. */
+  shortAnswers?: boolean;
 }
 
 /** Per-turn numbers for the timeline (never words). */
@@ -58,6 +61,8 @@ const VOICE_GONE_MS = 300;
 const PAUSE_MIN_MS = 500, PAUSE_MAX_MS = 1500, PAUSE_MAX_WORDS_MS = 2500;
 const REFRACTORY_MS = 400;     // no new pause this soon after a resume
 const WORD_ONLY_VOICED_MS = 350;
+const SHORT_ANSWER_VOICED_MS = 200;   // ...for a short answer: "yes" is over in about 300 ms
+const YES = new Set(['yes', 'yep', 'yup']);   // to an offer; "okay" and "yeah" there may only mean "go on"
 const ECHO_TAIL_MS = 1500;
 const NOISY_EXTRA_MS = 300, PATIENT_EXTRA_MS = 200, MAX_EXTENSION_MS = 1500;
 /** Quiet after the caller's words before the STT is asked to finalize them, instead of waiting for its own
@@ -85,6 +90,11 @@ export function judgeTurn(text: string, lang: VoiceLanguage, ctx: { agentAsked: 
   // A short answer to what we just asked ("Priya Sharma.", "Yes."), unless we asked for two things at once.
   if (ctx.agentAsked && !ctx.askedMany && t.split(/\s+/).length <= 6) return 'complete';
   return 'ambiguous';
+}
+
+/** "I have openings today at 1:30 pm or tomorrow at 9:30 am": times to pick from (not a booking read back). */
+export function offersTimes(text: string): boolean {
+  return /\d\s*[ap]\.?m\b/i.test(text) && /\b(openings?|available|or)\b/i.test(text);
 }
 
 /** Quietest 20 ms frame in the `windowMs` before `offsetMs`: where a word most likely ended. */
@@ -258,14 +268,18 @@ export class TurnTakingEngine {
     return Number.isNaN(this.callerLevel) || xs.length < 8 || xs[Math.floor(xs.length * 0.75)]! >= this.callerLevel - CONFIRM_GATE_DB;
   }
 
+  /** The reply is waiting for a choice or an answer (shortAnswers). */
+  private get awaitingAnswer(): boolean { return !!this.opts.shortAnswers && (this.host.heardAsked() || !!this.host.heardOffer?.()); }
+
   /** Do these words take the floor? Content words (not backchannels or fillers) and confidence. */
   private confirms(text: string, conf: number | undefined, strict: boolean): boolean {
     const tk = tokens(text);
     if (!tk.length || this.isEcho(text)) return false;
     if (tk.length <= 3 && tk.some(t => STOP_WORDS.has(t))) return conf === undefined || conf >= 0.5;
     const content = tk.filter(t => !isBackchannelLow(t, this.opts.lang));
-    if (!content.length) return this.host.heardAsked();   // "yes" to our question is an answer
+    if (!content.length) return this.host.heardAsked() || (this.awaitingAnswer && tk.some(t => YES.has(t)));   // "yes" to our question is an answer
     if (isDiscourseOnly(content.join(' '), this.opts.lang) || (conf !== undefined && conf < (strict ? 0.6 : 0.5))) return false;
+    if (!strict && this.awaitingAnswer && (conf === undefined || conf >= UNSURE_CONF)) return true;
     return content.length >= (strict ? 3 : this.level === 'high' ? 1 : 2);
   }
 
@@ -325,7 +339,7 @@ export class TurnTakingEngine {
     } else if (!this.interrupted && this.host.agentBusy()) {
       const ok = this.host.audioPlayedMs() === 0 && !this.host.agentPlaying()
         ? this.isContinuation(t, conf) && this.confirm('continuation', t)
-        : this.callerVoiceMsSince(now - 2500) >= WORD_ONLY_VOICED_MS && this.confirms(t, conf, false) && this.confirm('transcript', t);
+        : this.callerVoiceMsSince(now - 2500) >= (this.awaitingAnswer ? SHORT_ANSWER_VOICED_MS : WORD_ONLY_VOICED_MS) && this.confirms(t, conf, false) && this.confirm('transcript', t);
       if (!ok) return;   // noise, a backchannel, someone else
     }
     // The caller has the floor: how long to wait for more.

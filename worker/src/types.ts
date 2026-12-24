@@ -56,6 +56,8 @@ export interface SectorMeta {
   speculativeStart?: boolean;
   /** Engine: lower the voice instead of pausing while a sound is judged (0040); only present when on. */
   ducking?: boolean;
+  /** Engine: a one-word answer cuts in while the reply asks something or offers times (0043); only present when on. */
+  shortAnswers?: boolean;
   // Runaway-call guards (0032). Absent = defaults: 20 s silence → "still there?", 10 s → second nudge, 10 s → goodbye, 5 min cap.
   silencePromptSec?: number;
   silenceHangupSec?: number;
