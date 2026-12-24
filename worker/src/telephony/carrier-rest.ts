@@ -32,7 +32,6 @@ function creds(env: Env, provider: TelephonyProvider, sid: string, op: 'status' 
 
 /** True when this carrier can be asked to end a live call. */
 export const canHangupViaRest = (env: Env, provider: TelephonyProvider) => !!creds(env, provider, 'x', 'hangup');
-export const canReadStatus = (env: Env, provider: TelephonyProvider) => !!creds(env, provider, 'x', 'status');
 
 const LIVE = new Set(['queued', 'ringing', 'in-progress', 'in_progress', 'live']);
 

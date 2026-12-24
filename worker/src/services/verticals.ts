@@ -319,11 +319,6 @@ export function verticalForKind(kind: string): string {
   }
 }
 
-/** What the business calls the people callers book with: "Doctors", "Dentists", "Lawyers"… null if it books none. */
-export function resourceNoun(meta: Pick<SectorMeta, 'vertical' | 'kind'> | null | undefined): string | null {
-  return getVertical(meta).resources?.noun ?? null;
-}
-
 export const DEFAULT_ASSISTANT_NAME = 'Avery';
 
 /** The assistant's spoken name for this business. */

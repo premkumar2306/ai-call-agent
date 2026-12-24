@@ -41,21 +41,6 @@ const LEAVES: Record<Category, string[]> = {
   OTHER_ROUTING: ['wrong_department','provider_office_call','broker_employer','fraud_waste_abuse','general_info','unclear_insufficient'],
 };
 
-const FOLLOW_UP_QUESTIONS: Partial<Record<Category, string>> = {
-  ELIGIBILITY_ENROLLMENT: "Are you checking on your coverage status, or do you need to make a change to your plan?",
-  BENEFITS_COVERAGE: "Are you asking what's covered under your plan, or what you might owe out of pocket?",
-  CLAIMS: "Is this about a claim still being processed, or a bill or Explanation of Benefits you already received?",
-  PRIOR_AUTH_REFERRAL: "Are you checking whether something needs approval before it happens, or following up on an authorization already submitted?",
-  PHARMACY_RX: "Is this about whether a medication is covered, the cost, or a refill or delivery?",
-  PROVIDER_NETWORK: "Are you looking for a doctor or specialist, or checking whether a specific provider is in your network?",
-  BILLING_PREMIUM: "Is this about your monthly premium, or a different charge on your account?",
-  ACCOUNTS_HSA_FSA_HRA: "Are you checking your account balance, or do you need help with a reimbursement or your card?",
-  APPEALS_GRIEVANCES: "Are you looking to formally appeal a decision, or report a concern about your experience?",
-  CLINICAL_CARE_MGMT: "Are you looking to speak with a nurse right now, or get connected with an ongoing care program?",
-  GOVT_PROGRAM_SPECIFIC: "Is this related to your Medicare or Medicaid coverage specifically?",
-  OTHER_ROUTING: "Can you tell me a bit more about what you're calling about today?",
-};
-
 const PASS1_SYSTEM = `You are classifying a U.S. health plan member services call. Pick exactly ONE of these 13 categories:
 
 ${CATEGORIES.join(', ')}
@@ -169,22 +154,4 @@ function fallback(): CallClassification {
       dollar_amount: null, facility: null },
     rationale: 'Classification failed — routing to agent.',
   };
-}
-
-export function getCrisisResponse(): string {
-  return "I want to make sure you're safe. If you're in immediate danger, please call 9-1-1. The 988 Suicide and Crisis Lifeline is available 24/7 — just call or text 9-8-8. Please stay on the line — I'm connecting you with a specialist right now.";
-}
-
-export function getFollowUpQuestion(category: string): string {
-  return FOLLOW_UP_QUESTIONS[category as Category] ?? "Can you tell me a bit more about what you need help with today?";
-}
-
-export function buildClassificationContext(clf: CallClassification): string {
-  const flags = clf.compliance_flags.length ? clf.compliance_flags.join(', ') : 'none';
-  return `CALL INTELLIGENCE:
-  Intent: ${clf.primary_category} → ${clf.primary_intent} (confidence: ${clf.confidence.toFixed(2)})
-  Urgency: ${clf.urgency} | Sentiment: ${clf.sentiment} | LOB: ${clf.line_of_business}
-  Caller type: ${clf.caller_type} | Routing: ${clf.resolution_path}
-  Compliance flags: ${flags}
-  Rationale: ${clf.rationale}`;
 }
