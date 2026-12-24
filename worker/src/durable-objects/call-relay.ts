@@ -20,7 +20,7 @@ import { bargeInDecision, fixPhoneNumbers, isBackchannel, isBackchannelLow, isDi
 import { TurnTimeline, saveTurnRows, timelineLog, toRow, MAX_HEARD, type HeardInfo, type TurnRowContext } from '../services/turn-timeline';
 import { LineLevel } from '../services/line-level';
 import { withGain } from './audio';
-import { TurnTakingEngine, mulawLevels, wordBoundaryMs } from '../services/turn-taking/engine';
+import { TurnTakingEngine, mulawLevels, offersTimes, wordBoundaryMs } from '../services/turn-taking/engine';
 import { createStt, createTts, missingVoiceSecret, type TtsProvider } from './voice-providers';
 import { DEFAULT_VOICE, isDefaultTuning, isDefaultVoice, resolveTuning, resolveVoiceSettings, sttDiffers, voiceLines, PATIENT_ENDPOINTING_MS, type ResolvedTuning, type VoiceSettings } from '../services/voice-language';
 import { verifyStreamToken, verifyCompactStreamToken } from '../utils/stream-token';
@@ -332,6 +332,8 @@ export class CallRelay extends DurableObject<Env> {
   private speculative = false;
   // sectors.ducking: a sound lowers the reply's volume instead of silencing it while the engine decides.
   private ducking = false;
+  // sectors.short_answers: "book it", "no" or a name counts while the reply asks something or offers times.
+  private shortAnswers = false;
   private spec?: Speculation;
 
   private get ttsProvider(): TtsProvider {
@@ -442,6 +444,11 @@ export class CallRelay extends DurableObject<Env> {
         const playing = this.playHead?.chunk;
         return !!this.active?.chunks.some(c => !c.filler && (c.played || c === playing) && c.text.includes('?'));
       },
+      heardOffer: () => {
+        const playing = this.playHead?.chunk;
+        const t = this.active?.chunks.filter(c => !c.filler && (c.played || c === playing)).map(c => c.text).join(' ') ?? '';
+        return offersTimes(t);
+      },
       // "May I have the name, and whether you've visited before?": a short answer may be only half of it.
       askedMany: () => {
         const playing = this.playHead?.chunk;
@@ -462,6 +469,7 @@ export class CallRelay extends DurableObject<Env> {
       earlyFinalize: this.env.ENGINE_EARLY_FINALIZE !== '0',
       level: this.tuning.interruption,
       patient: this.tuning.endpointing === 'patient',
+      shortAnswers: this.shortAnswers,
       now: () => Date.now(),
     });
   }
@@ -620,6 +628,7 @@ export class CallRelay extends DurableObject<Env> {
     this.tuning = next;
     this.speculative = !!meta?.speculativeStart;
     this.ducking = !!meta?.ducking;
+    this.shortAnswers = !!meta?.shortAnswers;
     if (rateChanged) this.tts = undefined;   // recreated lazily at the new speed
     const gen = this.sttGen;
     applyVoice();

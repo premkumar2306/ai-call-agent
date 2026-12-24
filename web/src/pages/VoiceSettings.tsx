@@ -21,6 +21,7 @@ interface Voice {
   noiseCancellation?: boolean;
   turnTaking?: 'legacy' | 'engine';
   ducking?: boolean;
+  shortAnswers?: boolean;
   speculativeStart?: boolean;
 }
 
@@ -76,6 +77,7 @@ export default function VoiceSettings({ base, auth, sectors }: Props) {
           noise_cancellation: voice.noiseCancellation,
           turn_taking: voice.turnTaking ?? 'engine',
           ducking: voice.ducking,
+          short_answers: voice.shortAnswers,
           speculative_start: voice.speculativeStart,
         }),
       });
@@ -181,6 +183,14 @@ export default function VoiceSettings({ base, auth, sectors }: Props) {
           <select id="vs-duck" className="input" value={voice?.ducking ? 'on' : 'off'} disabled={!voice || voice.turnTaking === 'legacy'} onChange={e => set({ ducking: e.target.value === 'on' })}>
             <option value="off">Pause</option>
             <option value="on">Lower its voice first</option>
+          </select>
+          {voice && <span className="help">Works with Standard turn-taking.</span>}
+        </div>
+        <div className="field">
+          <label htmlFor="vs-short">Short answers while it talks</label>
+          <select id="vs-short" className="input" value={voice?.shortAnswers ? 'on' : 'off'} disabled={!voice || voice.turnTaking === 'legacy'} onChange={e => set({ shortAnswers: e.target.value === 'on' })}>
+            <option value="off">Wait for a longer phrase</option>
+            <option value="on">Accept when it asks something or offers times</option>
           </select>
           {voice && <span className="help">Works with Standard turn-taking.</span>}
         </div>

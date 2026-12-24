@@ -1055,6 +1055,40 @@ async function engineRepeatedNoiseScenario(mocks, ducking = false) {
   }
 }
 
+// "Book it" said while the reply is still listing times (a real call, December 2026): ignored with short_answers
+// off, answered with it on.
+async function engineShortAnswerScenario(mocks) {
+  const sc = SCENARIOS.find(x => x.key === 'us_twilio');
+  const n = 'short answers';
+  console.log('\n▶ Turn-taking engine: "Book it" while it lists times');
+  mocks.faults.msPerWord = 350;   // real pace, so the list is still being read out
+  try {
+    for (const on of [false, true]) {
+      await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, turn_taking: 'engine', short_answers: on });
+      const call = await placeCall(mocks, {
+        carrier: 'twilio', number: sc.number, from: sc.from,
+        drive: async ({ quiet, voice, remainingMs }) => {
+          const t = Date.now();
+          voice(-22); await sleep(1200); await mocks.say('I want to book an appointment.'); await sleep(150); voice(undefined);
+          for (let i = 0; i < 160 && remainingMs() < 1500; i++) await sleep(25);
+          await sleep(1500);
+          voice(-22); await sleep(300); await mocks.say('Book it.'); voice(undefined);
+          await quiet(t);
+        },
+      });
+      await sleep(500);
+      const tr = sql(`SELECT turns FROM transcripts WHERE call_sid = '${call.callSid}'`);
+      const turns = tr[0] ? JSON.parse(tr[0].turns) : [];
+      const offered = turns.some(t => t.role === 'assistant' && /opening/i.test(t.content));
+      const heard = turns.some(t => t.role === 'user' && /^Book it/.test(t.content));
+      check(n, on ? 'on: "Book it" over the list of times is answered' : 'off: it takes a longer phrase, as today', offered && heard === on, JSON.stringify(turns).slice(0, 400));
+    }
+  } finally {
+    mocks.faults.msPerWord = 0;
+    await api('PUT', `/admin/sectors/${sc.key}/voice`, { ...PINNED_NORMAL, short_answers: false });
+  }
+}
+
 // A Sarvam (Hindi) business on the turn-taking engine: the call uses Sarvam's realtime socket, which streams
 // the carrier's µ-law as it arrives and reports partial words, and the engine answers and yields as on Deepgram.
 async function sarvamEngineScenario(mocks) {
@@ -2323,6 +2357,7 @@ try {
     await engineRepeatedNoiseScenario(mocks);
     await engineRepeatedNoiseScenario(mocks, true);
   }
+  if (!only || 'engine short answers'.includes(only)) await engineShortAnswerScenario(mocks);
   if (!only || 'engine'.includes(only) || 'sarvam-realtime'.includes(only)) await sarvamEngineScenario(mocks);
   if (!only || 'speculative'.includes(only)) await speculativeScenario(mocks);
   if (!only || 'speculative'.includes(only)) await engineSpeculativeScenario(mocks);

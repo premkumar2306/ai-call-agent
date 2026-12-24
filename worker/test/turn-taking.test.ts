@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { encodeMulaw } from '../src/durable-objects/audio';
-import { TurnTakingEngine, judgeTurn, wordBoundaryMs, type EngineHost, type EngineOptions } from '../src/services/turn-taking/engine';
+import { TurnTakingEngine, judgeTurn, offersTimes, wordBoundaryMs, type EngineHost, type EngineOptions } from '../src/services/turn-taking/engine';
 import { dominantSpeaker } from '../src/durable-objects/stt-deepgram';
 
 // A deterministic 20 ms frame of noise-like audio at `db` dBFS.
@@ -16,7 +16,7 @@ function frame(db: number): Uint8Array {
 function harness(extra: Partial<EngineOptions> = {}) {
   let now = 0;
   const log: string[] = [];
-  const agent = { busy: false, playing: false, playedMs: 0, spoken: '', asked: false, many: false };
+  const agent = { busy: false, playing: false, playedMs: 0, spoken: '', asked: false, many: false, offer: false };
   const host: EngineHost = {
     agentBusy: () => agent.busy,
     agentPlaying: () => agent.playing,
@@ -25,6 +25,7 @@ function harness(extra: Partial<EngineOptions> = {}) {
     lastAudioEndAt: () => -1e9,
     heardAsked: () => agent.asked,
     askedMany: () => agent.many,
+    heardOffer: () => agent.offer,
     pause: () => { if (!agent.playing) return false; agent.playing = false; log.push(`pause@${now}`); return true; },
     resume: () => { agent.playing = true; log.push(`resume@${now}`); },
     stop: (cause) => { agent.playing = false; agent.busy = false; log.push(`stop:${cause}@${now}`); },
@@ -153,6 +154,48 @@ describe('TurnTakingEngine', () => {
     h.engine.final('New patient.', { signal: 'speech_final', at: 0, confidence: 0.9 });
     h.run(1200, -45);
     expect(h.log.filter(l => l.startsWith('commit'))).toEqual([expect.stringMatching(/^commit:Priya Sharma\. New patient\./)]);
+  });
+});
+
+describe('short answers (sectors.short_answers)', () => {
+  // The caller says `text` over the reply, for `voicedMs`; its final words arrive `lateMs` after the voice.
+  const cutIn = (text: string, ctx: { asked?: boolean; offer?: boolean }, o: { on?: boolean; conf?: number; db?: number; voicedMs?: number; lateMs?: number } = {}) => {
+    const h = harness({ level: 'low', patient: true, shortAnswers: o.on ?? true });
+    h.run(1000, -45);
+    h.run(1200, -22); h.engine.final('When can I come in?', { signal: 'speech_final', at: 0, confidence: 0.9 }); h.run(400, -45);
+    Object.assign(h.agent, { busy: true, playing: true, playedMs: 0, spoken: 'I have openings today at 1:30 pm, tomorrow at 9:30 am', ...ctx });
+    h.run(2000, -42);
+    h.run(o.voicedMs ?? 400, o.db ?? -22);
+    h.run(o.lateMs ?? 100, -42);
+    h.engine.final(text, { signal: 'speech_final', at: 0, confidence: o.conf ?? 0.9 });
+    h.run(1500, -42);
+    return { stopped: h.log.some(l => l.startsWith('stop')), committed: h.log.some(l => l.startsWith(`commit:${text}@`)) };
+  };
+  const heard = { stopped: true, committed: true }, ignored = { stopped: false, committed: false };
+
+  it('takes a short answer while times are offered or a question was asked', () => {
+    for (const t of ['Yes, book it.', 'Yes. Book.', 'Book it.', 'No.', 'Tomorrow.', 'Sam.', 'Yes.'])
+      for (const ctx of [{ offer: true }, { asked: true }]) expect([t, ctx, cutIn(t, ctx)]).toEqual([t, ctx, heard]);
+  });
+  it('takes a quick "yes" whose words arrive after the reply resumed', () => {
+    expect(cutIn('Yes.', { offer: true }, { voicedMs: 260, lateMs: 900 })).toEqual(heard);
+  });
+  it('still ignores listening noises over an offer, and short words when nothing was asked', () => {
+    for (const t of ['Okay.', 'Yeah.', 'Mm-hmm.']) expect([t, cutIn(t, { offer: true })]).toEqual([t, ignored]);
+    for (const t of ['Yes, book it.', 'Sam.', 'Yes.']) expect([t, cutIn(t, {})]).toEqual([t, ignored]);
+  });
+  it('still ignores unsure words (a cough heard as a word) and a quieter voice nearby', () => {
+    expect(cutIn('Book.', { offer: true }, { conf: 0.55 })).toEqual(ignored);
+    expect(cutIn('Tomorrow.', { offer: true }, { db: -32 })).toEqual(ignored);
+  });
+  it('off: today\'s behaviour', () => {
+    expect(cutIn('Yes, book it.', { offer: true }, { on: false })).toEqual(ignored);
+    expect(cutIn('Yes, book it.', { asked: true }, { on: false })).toEqual(ignored);
+  });
+  it('knows an offer of times from a booking read back', () => {
+    expect(offersTimes('I have openings for Dental Consultation today at 1:30 pm, tomorrow at 9:30 am')).toBe(true);
+    expect(offersTimes("You're all set, Sam. Dental Consultation for today at 1:30 pm.")).toBe(false);
+    expect(offersTimes('We do cleanings or check-ups.')).toBe(false);
   });
 });
 
