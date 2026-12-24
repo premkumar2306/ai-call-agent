@@ -131,3 +131,22 @@ Real calls showed the recognizer's final words arriving either about 0.15 s or a
 A question now counts as finished even when it ends on "in", "for" or "to" ("When can I come in?"); before, it was held 1.2 s as unfinished.
 
 Noise lab (all 10 noise models, 4 levels): time to a ready reply 2.60 → 1.58 s (quiet line 2.49 → 0.78 s), no reply in a mid-sentence pause 16 → 54%, wrong stops 14.2 → 11.9%; bookings US 92.7 → 89.0%, India 92.1 → 93.9% (4 trials per cell). The emulator now models `Finalize` as Deepgram documents it (flush everything heard, ~80 ms assumed) and reports words in spoken order.
+
+## Speaker lock on real calls (`sectors.speaker_lock`, 2026-12)
+
+Off by default; on for `jas_dental` (migration 0042); Settings → Assistant → Language and voice. When on, the call asks Deepgram for speaker labels (`diarize=true`), and while the agent is thinking or talking only the main caller's words (the speaker of the first turn) can stop it. Anyone can still take a turn while it is quiet. Sound alone still pauses the reply, and it resumes if the words were someone else's. Ignored words are counted per turn (`otherSpeaker`).
+
+- The labels are chosen when the socket opens, so a business with the lock reopens it once its settings land. After a reconnect Deepgram numbers speakers afresh, so the main caller is learned again from the next turn.
+- No labels, no lock: Sarvam and Flux send none, and calls there behave as before.
+- Known limits: if someone else takes the first turn, or Deepgram gives the caller a new number mid-call, the caller can't talk over the agent (they can still answer when it stops).
+
+Noise lab, same calls with the lock off and on (10 noise models × 4 levels, 4 trials per cell, so 160 calls per scenario; the lab assumes 10% of words carry the wrong label):
+
+| | India settings, off → on | US settings, off → on |
+|---|---|---|
+| wrong stops, someone talking nearby | 40.6 → 19.4% | 40.0 → 18.1% |
+| wrong stops, all four scenarios | 14.3 → 8.9% | 14.5 → 9.0% |
+| real interruption stops it within 300 ms | 75.6 → 75.6% | 75.0 → 75.0% |
+| bookings completed | 93.1 → 92.5% | 87.5 → 87.5% |
+
+The nearby-speech scenario also has the caller answering that person, in their own voice, which the lock can't tell from an interruption. With 30% of words mislabelled instead of 10% (48 calls), wrong stops there went from 1 to 3; real interruptions were unaffected. The lab makes its own labels, with errors at random. How well Deepgram separates voices on an 8 kHz phone line, how soon its labels settle, and whether it renumbers a caller mid-call can only be measured on real calls.

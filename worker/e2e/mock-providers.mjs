@@ -157,16 +157,18 @@ export async function startMocks({ port = 0 } = {}) {
   await new Promise(r => server.listen(port, '127.0.0.1', r));
   const url = `http://127.0.0.1:${server.address().port}`;
 
-  /** The caller says `text`: the open STT socket recognises it, as its provider would. */
-  async function say(text, { voicedMs = 200 } = {}) {
+  /** The caller says `text`: the open STT socket recognises it, as its provider would. `speaker`: whose voice
+   *  it is, labelled on each word only when the Worker asked for speaker labels (diarize=true). */
+  async function say(text, { voicedMs = 200, speaker = 0 } = {}) {
     if (!stt) throw new Error('no speech-recognition socket is open');
-    const { kind, ws } = stt;
+    const { kind, ws, query } = stt;
     if (kind === 'deepgram') {
+      const words = query.diarize === 'true' ? text.split(/\s+/).map(word => ({ word, speaker })) : [];
       const start = stt.t, duration = Math.max(0.6, text.split(/\s+/).length * 0.3);
       stt.t += duration + 0.2;
       const results = (is_final, speech_final) => JSON.stringify({
         type: 'Results', is_final, speech_final, start, duration,
-        channel: { alternatives: [{ transcript: text, confidence: 0.98, words: [] }] },
+        channel: { alternatives: [{ transcript: text, confidence: 0.98, words }] },
       });
       ws.send(JSON.stringify({ type: 'SpeechStarted', timestamp: start }));
       await sleep(120);

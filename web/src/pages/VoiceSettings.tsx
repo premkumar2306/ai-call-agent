@@ -21,6 +21,7 @@ interface Voice {
   noiseCancellation?: boolean;
   turnTaking?: 'legacy' | 'engine';
   ducking?: boolean;
+  speakerLock?: boolean;
   speculativeStart?: boolean;
 }
 
@@ -76,6 +77,7 @@ export default function VoiceSettings({ base, auth, sectors }: Props) {
           noise_cancellation: voice.noiseCancellation,
           turn_taking: voice.turnTaking ?? 'engine',
           ducking: voice.ducking,
+          speaker_lock: voice.speakerLock,
           speculative_start: voice.speculativeStart,
         }),
       });
@@ -183,6 +185,14 @@ export default function VoiceSettings({ base, auth, sectors }: Props) {
             <option value="on">Lower its voice first</option>
           </select>
           {voice && <span className="help">Works with Standard turn-taking.</span>}
+        </div>
+        <div className="field">
+          <label htmlFor="vs-lock">When someone near the caller talks</label>
+          <select id="vs-lock" className="input" value={voice?.speakerLock ? 'on' : 'off'} disabled={!voice || voice.turnTaking === 'legacy' || voice.sttProvider === 'sarvam'} onChange={e => set({ speakerLock: e.target.value === 'on' })}>
+            <option value="off">They can interrupt it too</option>
+            <option value="on">Only the caller can interrupt</option>
+          </select>
+          {voice && <span className="help">Works with Standard turn-taking and Deepgram.</span>}
         </div>
         <div className="field">
           <label htmlFor="vs-early">Start replies early</label>

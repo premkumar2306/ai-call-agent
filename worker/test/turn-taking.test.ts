@@ -216,6 +216,14 @@ describe('speaker lock and pause budget', () => {
     expect(h.log.some(l => l.startsWith('stop:confirmed'))).toBe(true);
   });
 
+  it('after the STT reconnects with new speaker numbers, the caller can still interrupt', () => {
+    const h = midReply({ speakerLock: true });
+    h.engine.resetSpeakers();
+    h.run(300, -22);
+    h.engine.interim('Wait, I need Tuesday', 0.8, 1);
+    expect(h.log.some(l => l.startsWith('stop:confirmed'))).toBe(true);
+  });
+
   it('without the lock, the same words stop the reply (today\'s behaviour)', () => {
     const h = midReply({});
     h.run(300, -22);
