@@ -22,6 +22,7 @@ interface Voice {
   turnTaking?: 'legacy' | 'engine';
   ducking?: boolean;
   shortAnswers?: boolean;
+  autoHangup?: boolean;
   speculativeStart?: boolean;
 }
 
@@ -78,6 +79,7 @@ export default function VoiceSettings({ base, auth, sectors }: Props) {
           turn_taking: voice.turnTaking ?? 'engine',
           ducking: voice.ducking,
           short_answers: voice.shortAnswers,
+          auto_hangup: voice.autoHangup,
           speculative_start: voice.speculativeStart,
         }),
       });
@@ -193,6 +195,14 @@ export default function VoiceSettings({ base, auth, sectors }: Props) {
             <option value="on">Accept when it asks something or offers times</option>
           </select>
           {voice && <span className="help">Works with Standard turn-taking.</span>}
+        </div>
+        <div className="field">
+          <label htmlFor="vs-hangup">When the conversation is over</label>
+          <select id="vs-hangup" className="input" value={voice?.autoHangup ? 'on' : 'off'} disabled={!voice} onChange={e => set({ autoHangup: e.target.value === 'on' })}>
+            <option value="off">Wait for the caller to hang up</option>
+            <option value="on">Hang up after the goodbye</option>
+          </select>
+          {voice && <span className="help">English calls only.</span>}
         </div>
         <div className="field">
           <label htmlFor="vs-early">Start replies early</label>

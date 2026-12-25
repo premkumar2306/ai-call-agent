@@ -182,14 +182,15 @@ adminRouter.get('/sectors/:key/voice', withBusinessAccess('staff', 'key'), async
     ...resolveVoiceSettings(meta), sarvamConfigured: !!c.env.SARVAM_API_KEY,
     // What the call will actually use (explicit choice, or the automatic default for this business).
     speakingRate: t.speakingRate, interruptionSensitivity: t.interruption, endpointing: t.endpointing, noiseCancellation: t.noiseCancellation,
-    turnTaking: t.turnTaking, speculativeStart: !!meta.speculativeStart, ducking: !!meta.ducking, shortAnswers: !!meta.shortAnswers,
+    turnTaking: t.turnTaking, speculativeStart: !!meta.speculativeStart, ducking: !!meta.ducking, shortAnswers: !!meta.shortAnswers, autoHangup: !!meta.autoHangup,
     tuningAutomatic: !meta.tuning,
   } });
 });
 
 // PUT /admin/sectors/:key/voice { voice_language?, stt_provider?, tts_provider?, voice_id?, dtmf_input?,
 //   speaking_rate?, interruption_sensitivity?, endpointing?, noise_cancellation? (null = automatic),
-//   turn_taking? ('legacy' | 'engine'; null = legacy), speculative_start?, ducking?, short_answers? (booleans, default false) }
+//   turn_taking? ('legacy' | 'engine'; null = legacy), speculative_start?, ducking?, short_answers? (booleans, default false),
+//   auto_hangup? (boolean, default true) }
 // Changes only the voice settings (POST /admin/sectors replaces the whole sector).
 adminRouter.put('/sectors/:key/voice', withBusinessAccess('owner', 'key'), async (c) => {
   const key = c.req.param('key') ?? '';
@@ -225,6 +226,9 @@ adminRouter.put('/sectors/:key/voice', withBusinessAccess('owner', 'key'), async
   const short = (body as Record<string, unknown>).short_answers;
   if (short !== undefined && typeof short !== 'boolean') return c.json({ success: false, error: 'short_answers must be true or false' }, 400);
   if (typeof short === 'boolean') await updateSector(c.env, key, { shortAnswers: short });
+  const auto = (body as Record<string, unknown>).auto_hangup;
+  if (auto !== undefined && typeof auto !== 'boolean') return c.json({ success: false, error: 'auto_hangup must be true or false' }, 400);
+  if (typeof auto === 'boolean') await updateSector(c.env, key, { autoHangup: auto });
   if (Object.keys(guards).length) await updateSector(c.env, key, guards);
   const updated = { ...current, ...voice.value };
   if ('voiceId' in voice.value && !voice.value.voiceId) delete updated.voiceId;
