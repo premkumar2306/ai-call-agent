@@ -340,6 +340,8 @@ export class CallRelay extends DurableObject<Env> {
   private ducking = false;
   // sectors.short_answers: "book it", "no" or a name counts while the reply asks something or offers times.
   private shortAnswers = false;
+  // sectors.quiet_line: faint sounds on a near-silent line are not the caller talking.
+  private quietLine = false;
   private spec?: Speculation;
 
   private get ttsProvider(): TtsProvider {
@@ -476,6 +478,7 @@ export class CallRelay extends DurableObject<Env> {
       level: this.tuning.interruption,
       patient: this.tuning.endpointing === 'patient',
       shortAnswers: this.shortAnswers,
+      quietLine: this.quietLine,
       now: () => Date.now(),
     });
   }
@@ -636,6 +639,7 @@ export class CallRelay extends DurableObject<Env> {
     this.ducking = !!meta?.ducking;
     this.autoHangup = !!meta?.autoHangup;
     this.shortAnswers = !!meta?.shortAnswers;
+    this.quietLine = !!meta?.quietLine;
     if (rateChanged) this.tts = undefined;   // recreated lazily at the new speed
     const gen = this.sttGen;
     applyVoice();
