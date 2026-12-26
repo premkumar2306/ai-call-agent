@@ -27,7 +27,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.18",
+    "hono": "^5.0.5",
     "jose": "^6.3.1"
   },
   "devDependencies": {
