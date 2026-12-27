@@ -157,6 +157,42 @@ describe('TurnTakingEngine', () => {
   });
 });
 
+describe('quiet line (sectors.quiet_line)', () => {
+  // A phone that sends digital silence between sounds. The caller's first question, then a faint sound.
+  const firstTurn = (on: boolean, faint: number, voice = -25) => {
+    const h = harness({ level: 'low', patient: true, quietLine: on });
+    Object.assign(h.agent, { busy: true, playing: true, asked: true });
+    h.run(3000, -100);
+    for (let i = 0; i < 4; i++) { h.run(400, faint); h.run(2100, -100); }   // faint sounds over the greeting
+    const pauses = h.log.filter(l => l.startsWith('pause')).length;
+    Object.assign(h.agent, { busy: false, playing: false });
+    h.run(1000, -100);
+    h.run(1800, voice);
+    const at = h.at();
+    h.engine.final('I wanna know about the services for cleaning.', { signal: 'speech_final', at: 0, confidence: 0.95 });
+    h.run(4000, faint);
+    return { pauses, waited: Number(h.log.find(l => l.startsWith('commit'))!.split('@')[1]) - at };
+  };
+  it('off: a faint sound after the first question holds the reply (a real call, 25 Dec)', () => {
+    expect(firstTurn(false, -75).waited).toBeGreaterThan(2500);
+  });
+  it('on: the reply is not held, and the greeting is not paused', () => {
+    for (const faint of [-85, -75, -65]) {
+      const r = firstTurn(true, faint);
+      expect([faint, r.waited < 1000, r.pauses]).toEqual([faint, true, 0]);
+    }
+    expect(firstTurn(true, -50).waited).toBeLessThan(1000);   // louder, but far below their own voice
+  });
+  it('on: a soft-spoken caller who carries on is still waited for, and can still interrupt', () => {
+    expect(firstTurn(true, -46, -45).waited).toBeGreaterThan(2500);
+    const h = harness({ level: 'low', patient: true, quietLine: true });
+    Object.assign(h.agent, { busy: true, playing: true });
+    h.run(3000, -100); h.run(300, -48);
+    h.engine.interim('Wait, I need Tuesday', 0.8);
+    expect(h.log.some(l => l.startsWith('stop:confirmed'))).toBe(true);
+  });
+});
+
 describe('short answers (sectors.short_answers)', () => {
   // The caller says `text` over the reply, for `voicedMs`; its final words arrive `lateMs` after the voice.
   const cutIn = (text: string, ctx: { asked?: boolean; offer?: boolean }, o: { on?: boolean; conf?: number; db?: number; voicedMs?: number; lateMs?: number } = {}) => {

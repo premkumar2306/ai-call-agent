@@ -57,6 +57,7 @@ function rowToMeta(row: typeof sectorsTable.$inferSelect): SectorMeta {
     ...(row.speakerLock ? { speakerLock: true } : {}),
     ...(row.shortAnswers ? { shortAnswers: true } : {}),
     ...(row.autoHangup ? { autoHangup: true } : {}),
+    ...(row.quietLine ? { quietLine: true } : {}),
     ...(row.silencePromptSec ? { silencePromptSec: row.silencePromptSec } : {}),
     ...(row.silenceHangupSec ? { silenceHangupSec: row.silenceHangupSec } : {}),
     ...(row.maxCallMinutes ? { maxCallMinutes: row.maxCallMinutes } : {}),
