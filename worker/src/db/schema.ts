@@ -38,6 +38,7 @@ export const sectors = sqliteTable('sectors', {
   ducking: integer('ducking', { mode: 'boolean' }).notNull().default(false), // 0040: lower the voice, not silence it, while a sound is judged
   shortAnswers: integer('short_answers', { mode: 'boolean' }).notNull().default(false), // 0043: one word can answer a question or an offer of times
   autoHangup: integer('auto_hangup', { mode: 'boolean' }).notNull().default(true), // 0044: hang up once the caller is done and the goodbye has played
+  quietLine: integer('quiet_line', { mode: 'boolean' }).notNull().default(false), // 0045: faint sounds on a near-silent line are not the caller talking
   kind:         text('kind'),                 // clinic | salon | auto_shop… (onboarding wizard)
   dtmfInput:    integer('dtmf_input', { mode: 'boolean' }).notNull().default(false), // keypad digits as answers (0028)
   assistantName: text('assistant_name'),      // spoken name (0018); null = "Avery"
