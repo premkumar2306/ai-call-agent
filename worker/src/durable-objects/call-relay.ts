@@ -338,6 +338,8 @@ export class CallRelay extends DurableObject<Env> {
   private speculative = false;
   // sectors.ducking: a sound lowers the reply's volume instead of silencing it while the engine decides.
   private ducking = false;
+  // sectors.speaker_lock: only the main caller's voice (Deepgram speaker labels) can cut the reply off.
+  private speakerLock = false;
   // sectors.short_answers: "book it", "no" or a name counts while the reply asks something or offers times.
   private shortAnswers = false;
   // sectors.quiet_line: faint sounds on a near-silent line are not the caller talking.
@@ -388,13 +390,15 @@ export class CallRelay extends DurableObject<Env> {
     // Engine mode: the STT only reports (words, endpoints); holds, confidence and barge-in are the engine's.
     if (this.tuning.turnTaking === 'engine') {
       this.engine ??= this.createEngine();   // the socket can open before the business's settings land
+      this.engine.resetSpeakers();
       return createStt(
         this.env,
         this.voice,
         {
           endpointingMs: ENGINE_ENDPOINTING_MS,
           minConfidence: 0, incompleteHoldMs: 0, statementHoldMs: 0, settleMs: 0,
-          onInterim: (text, confidence) => this.engine?.interim(text, confidence),
+          diarize: this.speakerLock,
+          onInterim: (text, confidence, speaker) => this.engine?.interim(text, confidence, speaker),
           onActivity: () => this.callerActive(),
           onClose: () => { if (gen === this.sttGen) this.handleSttDrop(); },
           debug: /^(1|true)$/i.test(this.env.DG_DEBUG ?? ''),
@@ -477,6 +481,7 @@ export class CallRelay extends DurableObject<Env> {
       earlyFinalize: this.env.ENGINE_EARLY_FINALIZE !== '0',
       level: this.tuning.interruption,
       patient: this.tuning.endpointing === 'patient',
+      speakerLock: this.speakerLock,
       shortAnswers: this.shortAnswers,
       quietLine: this.quietLine,
       now: () => Date.now(),
@@ -632,11 +637,13 @@ export class CallRelay extends DurableObject<Env> {
   // them). The default socket opened with today's endpointing; it's reopened only if that differs.
   private applyTuning(meta: SectorMeta | null, applyVoice: () => void) {
     const next = resolveTuning(meta);
-    const sttChanged = next.endpointing !== this.tuning.endpointing || next.turnTaking !== this.tuning.turnTaking;
+    const sttChanged = next.endpointing !== this.tuning.endpointing || next.turnTaking !== this.tuning.turnTaking
+      || !!meta?.speakerLock !== this.speakerLock;   // speaker labels are asked for when the socket opens
     const rateChanged = next.rate !== this.tuning.rate;
     this.tuning = next;
     this.speculative = !!meta?.speculativeStart;
     this.ducking = !!meta?.ducking;
+    this.speakerLock = !!meta?.speakerLock;
     this.autoHangup = !!meta?.autoHangup;
     this.shortAnswers = !!meta?.shortAnswers;
     this.quietLine = !!meta?.quietLine;

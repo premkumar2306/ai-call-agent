@@ -36,6 +36,7 @@ export const sectors = sqliteTable('sectors', {
   turnTaking:             text('turn_taking'),               // legacy | engine (0036)
   speculativeStart: integer('speculative_start', { mode: 'boolean' }).notNull().default(false), // 0037: start the reply during the end-of-turn hold
   ducking: integer('ducking', { mode: 'boolean' }).notNull().default(false), // 0040: lower the voice, not silence it, while a sound is judged
+  speakerLock: integer('speaker_lock', { mode: 'boolean' }).notNull().default(false), // 0046: people near the caller can't cut the reply off
   shortAnswers: integer('short_answers', { mode: 'boolean' }).notNull().default(false), // 0043: one word can answer a question or an offer of times
   autoHangup: integer('auto_hangup', { mode: 'boolean' }).notNull().default(true), // 0044: hang up once the caller is done and the goodbye has played
   quietLine: integer('quiet_line', { mode: 'boolean' }).notNull().default(false), // 0045: faint sounds on a near-silent line are not the caller talking

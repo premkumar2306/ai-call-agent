@@ -56,6 +56,8 @@ export interface SectorMeta {
   speculativeStart?: boolean;
   /** Engine: lower the voice instead of pausing while a sound is judged (0040); only present when on. */
   ducking?: boolean;
+  /** Engine: only the main caller's voice can cut the reply off (0046); only present when on. */
+  speakerLock?: boolean;
   /** Engine: a one-word answer cuts in while the reply asks something or offers times (0043); only present when on. */
   shortAnswers?: boolean;
   /** Hang up once the caller is done and the goodbye has played (0044); on unless a business turns it off. */
