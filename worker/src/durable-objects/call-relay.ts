@@ -14,6 +14,7 @@ import { assistantNameOf, getVertical } from '../services/verticals';
 import { dtmfAction, digitsUtterance } from '../services/dtmf';
 import { maxDurationLine, troubleLine } from '../services/voice-language';
 import { conversationOver } from '../services/call-end';
+import { alertCallFailure, type CallFailure } from '../services/call-alerts';
 import { createCallCache, transferKey, type CallCache } from '../services/call-context';
 import { recordCallOutcome } from '../services/metrics';
 import { CallTerminator, VERIFY_MS } from '../telephony/terminator';
@@ -100,6 +101,8 @@ const STT_GAP_FILLER_MS = 1500;
 // this many chunks in a row given up on means the voice provider is down.
 const TTS_RETRY_BACKOFF_MS = [200, 500];
 const TTS_DOWN_AFTER = 2;
+// This many turns in a row without an answer from the model means the AI is down.
+const LLM_DOWN_AFTER = 2;
 
 // Keypad digits are submitted as one answer after this long without a press (or on #).
 const DTMF_IDLE_MS = 2500;
@@ -261,6 +264,7 @@ export class CallRelay extends DurableObject<Env> {
   private sttRecovering = false;
   private callFailed = false;
   private ttsFailStreak = 0;
+  private llmFailStreak = 0;
   // cache.endCall was set: goodbye, then close. Unlike hangupWhenDone, the caller speaking doesn't cancel it.
   private endCallWhenDone = false;
   private dtmfTimer: ReturnType<typeof setTimeout> | undefined;
@@ -342,6 +346,8 @@ export class CallRelay extends DurableObject<Env> {
   private shortAnswers = false;
   // sectors.quiet_line: faint sounds on a near-silent line are not the caller talking.
   private quietLine = false;
+  // sectors.failure_handoff: a provider failing at the start, or the AI failing twice, ends in an apology and staff.
+  private failureHandoff = false;
   private spec?: Speculation;
 
   private get ttsProvider(): TtsProvider {
@@ -560,6 +566,8 @@ export class CallRelay extends DurableObject<Env> {
         await this.voiceReady;
         if (gen !== this.sttGen) return;
         console.error('[stt startup]', e?.message || e);
+        if (this.failureHandoff) return this.handleSttDrop();   // retried, then an apology and staff
+        this.alertFailure('stt', 'the call ended without a word.');
         if (this.twWs?.readyState === WebSocket.OPEN) this.twWs.close(1011, 'STT startup failed');
       });
   }
@@ -609,8 +617,8 @@ export class CallRelay extends DurableObject<Env> {
   // A provider can't be recovered. Never silence: apologise and hand the call
   // to staff when the business has a line (the caller can't leave a message
   // when we can't hear them), otherwise apologise and hang up.
-  // `spoken` is false when the voice itself is what failed.
-  private failCall(reason: 'stt' | 'tts') {
+  // Only 'stt' speaks here: when the voice failed nothing can be said, and an AI failure is said by its own turn.
+  private failCall(reason: CallFailure) {
     if (this.callFailed || this.endStreamWhenDone || this.twWs?.readyState !== WebSocket.OPEN) return;
     this.callFailed = true;
     this.endReason ??= 'error';
@@ -626,6 +634,23 @@ export class CallRelay extends DurableObject<Env> {
     }
     if (reason === 'stt') this.speakCanned([troubleLine(lang, !!staff)]);
     if (!this.quietSince) this.quietSince = Date.now();
+    this.alertFailure(reason, `${reason === 'tts' ? 'no apology (the voice was down)' : 'an apology'}, then ${staff ? 'a transfer to staff.' : 'the call ended (no staff phone is set).'}`);
+  }
+
+  // The model gave no answer this turn. The first time the caller is asked to repeat; when it keeps
+  // failing, repeating won't help: the turn says the apology returned here and the call goes to staff.
+  private modelFailed(): string | undefined {
+    if (++this.llmFailStreak < LLM_DOWN_AFTER || this.callFailed) return undefined;
+    if (!this.failureHandoff) {
+      if (this.llmFailStreak === LLM_DOWN_AFTER) this.alertFailure('llm', 'they were asked to repeat themselves.');
+      return undefined;
+    }
+    this.failCall('llm');
+    return this.callFailed ? troubleLine(this.voice.language, this.endStreamWhenDone) : undefined;
+  }
+
+  private alertFailure(reason: CallFailure, outcome: string) {
+    this.ctx.waitUntil(alertCallFailure(this.env, { reason, businessType: this.session?.businessType, callId: this.callSid.slice(-8), outcome }));
   }
 
   // Applies the business's call-feel settings (before its voice, so a restarted STT/TTS already uses
@@ -640,6 +665,7 @@ export class CallRelay extends DurableObject<Env> {
     this.autoHangup = !!meta?.autoHangup;
     this.shortAnswers = !!meta?.shortAnswers;
     this.quietLine = !!meta?.quietLine;
+    this.failureHandoff = !!meta?.failureHandoff;
     if (rateChanged) this.tts = undefined;   // recreated lazily at the new speed
     const gen = this.sttGen;
     applyVoice();
@@ -1192,6 +1218,7 @@ export class CallRelay extends DurableObject<Env> {
       quietSince = now;
     }, 250);
 
+    let modelError = false;
     try {
       const result = await runTurn(this.env, this.session!, this.callSid, utterance, {
         onChunk: (chunk) => { realChunkSeen = true; queue(chunk, false); },
@@ -1202,6 +1229,7 @@ export class CallRelay extends DurableObject<Env> {
         onLap: (label, ms) => { if (metric.laps.length < 40) metric.laps.push([label, ms]); },
         onUsage: (model, usage) => { this.meter.addLlm(model, usage); tl.addLlm(usage); },
         onTool: (name, start, endAt, ok) => tl.tool(name, start, endAt, ok),
+        onModelError: () => { modelError = true; return this.modelFailed(); },
         // Booking side effects (calendar, staff notification) finish even if the caller hangs up mid-tool.
         background: (p) => this.ctx.waitUntil(p),
       });
@@ -1213,6 +1241,7 @@ export class CallRelay extends DurableObject<Env> {
         this.carryOver = joinUtterances(utterance, this.carryOver);
       } else if (!result.interrupted) {
         turn.committed = true;
+        if (!modelError) this.llmFailStreak = 0;
       }
       clearInterval(watchdog);
       await chunkChain;

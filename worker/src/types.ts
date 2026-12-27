@@ -62,6 +62,8 @@ export interface SectorMeta {
   autoHangup?: boolean;
   /** Engine: faint sounds on a near-silent line are not the caller talking (0045); only present when on. */
   quietLine?: boolean;
+  /** Speech recognition that can't start, or an AI that fails twice in a row, ends in an apology and staff (0046); only present when on. */
+  failureHandoff?: boolean;
   // Runaway-call guards (0032). Absent = defaults: 20 s silence → "still there?", 10 s → second nudge, 10 s → goodbye, 5 min cap.
   silencePromptSec?: number;
   silenceHangupSec?: number;

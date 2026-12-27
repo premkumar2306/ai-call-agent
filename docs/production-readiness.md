@@ -96,6 +96,17 @@ A clinic can keep its own number and forward only busy, no-answer and unreachabl
 See [overflow-pilot.md](overflow-pilot.md) for the per-business pilot switch, the overflow tag,
 "test your forwarding", and the carrier codes (with sources and the codes still to verify).
 
+## When a provider fails on a call
+
+- **Alert.** Set `ADMIN_NOTIFY_EMAIL` and `RESEND_API_KEY` to be emailed when speech recognition, the voice or the
+  AI fails on a live call and doesn't recover: at most one email an hour per kind of failure, with no caller details.
+  Without them it is only logged. It can't report the Worker itself being down: point an outside uptime monitor at
+  `/health?deep=1` for that.
+- **Hand-off** (`sectors.failure_handoff`, off by default, on for `jas_dental`). Speech recognition that can't start is
+  retried, then the caller hears an apology and is passed to staff. The same happens when the AI gives no answer
+  twice in a row. With no staff phone the caller is asked to call back. Off: the call ends without a word, or the
+  caller is asked to repeat each time.
+
 ## Pilot metrics
 
 Answer rate, recovered bookings, transfer rate (and no-show rate once tracked) per business, from

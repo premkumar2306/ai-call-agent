@@ -29,7 +29,7 @@ export async function startMocks({ port = 0 } = {}) {
   const stuck = new Set();
   // Faults a scenario switches on: refuse the next N speech-socket upgrades, fail the next N
   // voice requests, slow every model reply.
-  const faults = { sttRefuse: 0, ttsFail: 0, llmDelayMs: 0, ttsDelayMs: 0, msPerWord: 0 };
+  const faults = { sttRefuse: 0, ttsFail: 0, llmDown: false, llmDelayMs: 0, ttsDelayMs: 0, msPerWord: 0 };
   // Who answers for the AI model instead of the scripted brain below (e2e/conversation.mjs): `forward(body, req, res)`
   // passes the call's requests on to the real API; `decide(request)` is another script.
   const model = { forward: null, decide: null };
@@ -47,6 +47,7 @@ export async function startMocks({ port = 0 } = {}) {
         return json(res, 401, { err_msg: `Invalid credentials: ${req.headers.authorization ?? req.headers['x-api-key'] ?? ''}` });
       }
       if (host === 'api.anthropic.com' && path === '/v1/messages') {
+        if (faults.llmDown) { log.other.push({ host, path, failed: true }); return json(res, 529, { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }); }
         if (faults.llmDelayMs) await sleep(faults.llmDelayMs);
         const parsed = JSON.parse(body);
         if (model.forward && parsed.stream) return model.forward(body, req, res);
