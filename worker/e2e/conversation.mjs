@@ -224,7 +224,7 @@ export async function conversationScenarios(sim, args) {
   wrangler(['d1', 'execute', 'DB', '--local', '--persist-to', state, '--file=./seeds/demo_clinic_india.sql']);
   // The owner's test business's settings, except the early reply: one that is thrown away is still voiced by the
   // simulator, and would read here as something the caller heard.
-  await api('PUT', `/admin/sectors/${BUSINESS}/voice`, { voice_language: 'en', stt_provider: 'deepgram', tts_provider: 'cartesia', turn_taking: 'engine', ducking: true, speculative_start: false });
+  await api('PUT', `/admin/sectors/${BUSINESS}/voice`, { voice_language: 'en', stt_provider: 'deepgram', tts_provider: 'cartesia', turn_taking: 'engine', ducking: true, short_answers: true, speculative_start: false });
   await api('PUT', '/admin/phone-numbers', { number: NUMBER, provider: 'twilio', businessType: BUSINESS });
   mocks.faults.msPerWord = MS_PER_WORD;
   if (args.includes('--dry')) return dryRun(sim);
