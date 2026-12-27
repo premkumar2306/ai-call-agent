@@ -1362,6 +1362,8 @@ async function dtmfScenario(mocks) {
 async function disconnectScenario(mocks) {
   const sttCount = () => mocks.log.stt.length;
   const heard = (since, re) => mocks.log.tts.slice(since).some(t => re.test(t.text));
+  // This call says goodbye twice and carries on.
+  await api('PUT', '/admin/sectors/us_twilio/voice', { ...PINNED_NORMAL, auto_hangup: false });
 
   console.log('\n▶ Speech socket drops mid-utterance (US business, Twilio)');
   {
@@ -1419,6 +1421,53 @@ async function disconnectScenario(mocks) {
     check(n, 'then the call is handed to staff, not left silent', call.closedByServer && !!call.transferTo && call.transferTo.replace(/\D/g, '').endsWith(sc.staffPhone.replace(/\D/g, '').slice(-10)), `closedByServer ${call.closedByServer}, dials ${call.transferTo}, after ${r.afterMs}ms`);
     check(n, 'within about 8 s of the drop', r.afterMs < 9000, `${r.afterMs}ms`);
   }
+
+  // sectors.failure_handoff: off = as before; on = an apology and staff, at the start of a call or when the AI is down.
+  const us = SCENARIOS.find(x => x.key === 'us_twilio');
+  const handoff = async on => {
+    sql(`UPDATE sectors SET failure_handoff = ${on ? 1 : 0} WHERE key = '${us.key}'`);
+    await api('PUT', `/admin/sectors/${us.key}/voice`, { ...PINNED_NORMAL, auto_hangup: false });   // also drops the cached settings
+  };
+  const toStaff = call => call.closedByServer && !!call.transferTo;
+  for (const on of [false, true]) {
+    console.log(`\n▶ Providers fail, failure_handoff ${on ? 'on' : 'off'} (Twilio)`);
+    const n = `failure handoff ${on ? 'on' : 'off'}`;
+    await handoff(on);
+    try {
+      let t0 = mocks.log.tts.length;
+      mocks.faults.sttRefuse = 99;
+      let call = await placeCall(mocks, { carrier: 'twilio', number: us.number, from: us.from, drive: ({ closed }) => Promise.race([closed, sleep(15000)]) });
+      mocks.faults.sttRefuse = 0;
+      const apologised = heard(t0, /trouble on my end.*connect you/);
+      if (on) check(n, 'speech recognition never starts: an apology, then staff', apologised && toStaff(call), `apology ${apologised}, dials ${call.transferTo}`);
+      else check(n, 'speech recognition never starts: the call ends as before', !apologised && call.closedByServer && !call.transferTo, `apology ${apologised}, dials ${call.transferTo}`);
+
+      t0 = mocks.log.tts.length;
+      let afterFirst = [];
+      call = await placeCall(mocks, { carrier: 'twilio', number: us.number, from: us.from, drive: async ({ closed, quiet }) => {
+        mocks.faults.llmDown = true;
+        for (const line of ['How much is a cleaning?', 'Hello, how much does it cost?']) {
+          const at = Date.now();
+          await mocks.say(line);
+          await Promise.race([quiet(at), closed]);
+          if (!afterFirst.length) afterFirst = mocks.log.tts.slice(t0).map(t => t.text);
+        }
+        if (on) await Promise.race([closed, sleep(5000)]);
+      } });
+      mocks.faults.llmDown = false;
+      const said = mocks.log.tts.slice(t0).map(t => t.text);
+      check(n, 'the AI fails once: the caller is asked to repeat, not handed off', afterFirst.some(t => /say that again/.test(t)) && !afterFirst.some(t => /connect you/.test(t)), afterFirst.join(' | ').slice(-120));
+      if (on) check(n, 'the AI fails twice in a row: an apology, then staff', said.some(t => /connect you to our team/.test(t)) && toStaff(call), `dials ${call.transferTo}; ${said.join(' | ').slice(-120)}`);
+      else check(n, 'the AI fails twice in a row: asked to repeat, as before', !said.some(t => /connect you to our team/.test(t)) && !call.transferTo, said.join(' | ').slice(-120));
+    } finally {
+      mocks.faults.sttRefuse = 0;
+      mocks.faults.llmDown = false;
+      await handoff(false);
+    }
+  }
+  const alerts = mocks.log.email.filter(e => e.to === SECRETS.ADMIN_NOTIFY_EMAIL && /Avery call problem/.test(e.subject));
+  check('call alerts', 'the operator is emailed once an hour per kind of failure, not once per call', alerts.length === 2 && alerts.some(a => /speech recognition/.test(a.subject)) && alerts.some(a => /AI model/.test(a.subject)), alerts.map(a => a.subject).join(' | '));
+  check('call alerts', 'the alert has no caller number or words', alerts.every(a => !a.text.includes(us.from.slice(-10)) && !/how much/i.test(a.text)));
 
   console.log('\n▶ Carrier stream drops without a stop event (Plivo)');
   {

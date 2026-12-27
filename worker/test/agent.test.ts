@@ -296,6 +296,21 @@ describe('runTurn', () => {
     expect(cache.messages.map(m => m.role)).toEqual(['user', 'assistant']);
   });
 
+  it('lets the call replace "say that again" when the model fails', async () => {
+    script = [];
+    const chunks: string[] = [];
+    await runTurn(env(), SESSION, 'CA6b', 'hello', { cache: freshCache(), onChunk: c => { chunks.push(c); }, onModelError: () => 'Let me connect you to our team.' });
+    expect(chunks).toEqual(['Let me connect you to our team.']);
+  });
+
+  it('does not count a model failure in a speculative turn that ends up void', async () => {
+    script = [];
+    let failures = 0;
+    const res = await runTurn(env(), SESSION, 'CA6c', 'hello', { cache: freshCache(), gate: Promise.resolve(false), onModelError: () => { failures++; return undefined; } });
+    expect(failures).toBe(0);
+    expect(res.committed).toBe(false);
+  });
+
   // CA77419: "Let me check oil change times for you." then the next model
   // round hung, and the caller sat through silence until they hung up.
   it('apologises instead of going silent when a round stalls after a preamble', async () => {

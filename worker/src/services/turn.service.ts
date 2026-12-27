@@ -397,6 +397,8 @@ export interface RunTurnOptions {
   onUsage?: (model: string, usage: Anthropic.Usage) => void;
   /** Every tool call: name, performance.now() at start and end, and whether it succeeded (turn timeline). */
   onTool?: (name: string, startAbs: number, endAbs: number, ok: boolean) => void;
+  /** The model failed and there is no answer. Returns what to say instead of asking the caller to repeat, if anything. */
+  onModelError?: () => string | undefined;
 }
 
 export async function runTurn(
@@ -696,9 +698,11 @@ export async function runTurn(
       // before a tool round failed — otherwise the caller hears that and
       // then nothing at all.
       if (!finalText) {
-        emit(emittedAny
+        // A speculative turn that ends up void never happened: its failure doesn't count.
+        if (opts.gate && !(await opts.gate)) return { spokenResponse: '', history, interrupted: true, committed: false };
+        emit(opts.onModelError?.() ?? (emittedAny
           ? "Sorry, that's taking longer than it should. Could you say that again?"
-          : "Sorry, I'm having trouble on my end. Could you say that again?");
+          : "Sorry, I'm having trouble on my end. Could you say that again?"));
       }
       finalText = finalText || spokenResponse;
     }
