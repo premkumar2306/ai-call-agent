@@ -273,13 +273,14 @@ export const INDIA_VOICE_RULES = `
 // always pass it. The default is what the US business has always been called,
 // so its prompt (pinned by test/us-unchanged.test.ts) is unchanged.
 export function buildAgentRules(businessType: string, bizName: string, channel: Channel = 'voice', vertical: Vertical = VERTICALS.general, language: VoiceLanguage = 'en', name = 'Mogi', guardrails = '', indiaVoice = false, focused = false): string {
-  // `focused` (businesses on the turn-taking engine, voice): details are asked for one at a time.
+  // `focused` (businesses on the turn-taking engine, voice): shorter replies, and details are asked for one at a time.
   const v = focused && channel === 'voice' && vertical.prompt.booking3Focused ? { ...vertical.prompt, booking3: vertical.prompt.booking3Focused } : vertical.prompt;
   const style = channel === 'voice'
     ? `SPEAKING (everything you write is read aloud by a voice on a phone line):
-- Open with a very short first sentence (one to five words, e.g. "Yes, we do." / "Sure." / "We're at 320 Lexington Drive."), so the caller hears you right away; then at most one more short sentence. Under 35 words in all, then stop. Answer exactly what was asked — the caller can ask for more. Never recite the whole menu or all the hours unprompted; name two or three highlights and offer more.
+- Open with a very short first sentence (one to five words, e.g. "Yes, we do." / "Sure." / "We're at 320 Lexington Drive."), so the caller hears you right away; then at most one more short sentence. Under ${focused ? 25 : 35} words in all, then stop. Answer exactly what was asked — the caller can ask for more. Never recite the whole menu or all the hours unprompted; name two or three highlights and offer more.
 - ${language === 'en' ? 'Plain spoken English' : 'Plain speech'}: no lists, markdown, emoji or symbols. Say "a to c", not "A/C".
-- At most one question per reply. Don't read out booking reference numbers unless asked.${indiaVoice ? INDIA_VOICE_RULES : ''}`
+- At most one question per reply. Don't read out booking reference numbers unless asked.${focused ? `
+- When you can't do or confirm something, say so in a few words and offer one next step; don't explain why or list the options.` : ''}${indiaVoice ? INDIA_VOICE_RULES : ''}`
     : `WRITING (WhatsApp / web chat):
 - Two to four short sentences. You may use *bold* for service names and prices. No headers or long bullet lists.
 - At most one question per reply.`;
