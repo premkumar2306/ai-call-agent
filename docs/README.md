@@ -17,6 +17,10 @@ instructions remain in the [root README](../README.md).
 - [Atomic rate limiting](rate-limiting.md)
 - [Supply-chain security](supply-chain-security.md)
 
+## Testing
+
+- [Conversation test with the real AI](conversation-test.md): what it checks, how to run it, what it costs.
+
 ## Provider setup
 
 - [Plivo](plivo-setup.md) — Indian phone numbers and voice webhooks.

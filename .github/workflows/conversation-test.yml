@@ -1,0 +1,58 @@
+name: Conversation test (real AI)
+
+# A Claude-played caller holds whole conversations with the real AI model, on the local call simulator (no phone, no
+# production data). Not a required check: each run costs a few cents and the model's answers vary. Start it from the
+# Actions tab, or add the label `real-ai-test` to a pull request. See docs/conversation-test.md.
+on:
+  workflow_dispatch:
+    inputs:
+      caller:
+        description: 'Only callers whose name contains this word, e.g. changes (blank = all)'
+        required: false
+        default: ''
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conversation-test-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  conversations:
+    name: Conversations with the real AI
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'real-ai-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      # Someone asked for this run, so a missing key is a failure, not a green run that tested nothing.
+      - name: Check the key is there
+        working-directory: .
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::error::Repository secret ANTHROPIC_API_KEY is not set (Settings → Secrets and variables → Actions). See docs/conversation-test.md"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - run: npm ci
+      - name: Hold the conversations
+        run: npm run conversation-test -- $CALLER
+        env:
+          CALLER: ${{ inputs.caller }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          WRANGLER_SEND_METRICS: "false"
+      - name: Worker log on failure
+        if: failure()
+        run: tail -200 e2e/.state/wrangler.log || true
