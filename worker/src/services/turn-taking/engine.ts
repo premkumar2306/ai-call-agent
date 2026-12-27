@@ -38,6 +38,8 @@ export interface EngineOptions {
   speakerLock?: boolean;
   /** While the reply asks something or offers times, one word is an answer: "book it", "no", "tomorrow", a name. */
   shortAnswers?: boolean;
+  /** On a line quieter than QUIET_LINE_DB, faint sounds are not the caller talking. */
+  quietLine?: boolean;
 }
 
 /** Per-turn numbers for the timeline (never words). */
@@ -58,6 +60,8 @@ const DIRECTED_GATE_DB = 6;    // onset: at most this far below the caller's own
 const CONFIRM_GATE_DB = 3;     // taking the floor: segment p75 within this of the caller's level
 const MIN_AUDIO_MS = 400;      // no pause in a reply's first moments
 const VOICE_GONE_MS = 300;
+const QUIET_LINE_DB = -65;     // quietLine: a line that sends digital silence (-100 dB) is treated as this noisy
+const FIRST_TURN_GATE_DB = 15; // quietLine: before the caller's level is known, at most this far below their words so far
 const PAUSE_MIN_MS = 500, PAUSE_MAX_MS = 1500, PAUSE_MAX_WORDS_MS = 2500;
 const REFRACTORY_MS = 400;     // no new pause this soon after a resume
 const WORD_ONLY_VOICED_MS = 350;
@@ -179,6 +183,14 @@ export class TurnTakingEngine {
   private get noiseDb(): number { return this.quiet.ready ? this.quiet.med : this.playing.med; }
   get snrDb(): number | undefined { const s = this.callerLevel - this.noiseDb; return Number.isNaN(s) ? undefined : s; }
 
+  private floor(db: number): number { return this.opts.quietLine ? Math.max(db, QUIET_LINE_DB) : db; }
+
+  /** quietLine: how loud the caller has been in their first turn so far (0.3 s of voice or more), else no limit. */
+  private firstTurnLevel(): number {
+    if (!this.opts.quietLine || this.callerSamples.length < 15) return -Infinity;
+    return [...this.callerSamples].sort((a, b) => a - b)[Math.floor(this.callerSamples.length * 0.75)]!;
+  }
+
   /** Caller audio (8 kHz μ-law, any chunk size). */
   audio(mulaw: Uint8Array): void {
     const buf = this.carry.length ? new Uint8Array([...this.carry, ...mulaw]) : mulaw;
@@ -193,9 +205,9 @@ export class TurnTakingEngine {
     if (this.pw.length > 10) this.pw.shift();
     const avg = 10 * Math.log10(this.pw.reduce((a, b) => a + b, 0) / this.pw.length);
     const h = this.hist;
-    const noise = h.ready ? h.med : -60;
+    const noise = h.ready ? this.floor(h.med) : -60;
     const clean = h.ready ? cleanDb(avg, noise) : avg;
-    const near = Number.isNaN(this.callerLevel) || clean >= this.callerLevel - DIRECTED_GATE_DB;
+    const near = Number.isNaN(this.callerLevel) ? clean >= this.firstTurnLevel() - FIRST_TURN_GATE_DB : clean >= this.callerLevel - DIRECTED_GATE_DB;
     const voiced = h.ready && d > noise + VOICE_DB;
     // Directed: loud enough to be the caller talking into the phone (also above the noise's tail).
     const directed = h.ready && avg > Math.max(noise + VOICE_DB, h.tail) && near;
@@ -242,7 +254,7 @@ export class TurnTakingEngine {
     }
     if (this.interrupted || !this.host.agentPlaying() || !h.ready) return;
     if (this.host.audioPlayedMs() < MIN_AUDIO_MS || now - this.resumedAt < REFRACTORY_MS) return;
-    if (avg <= Math.max(h.med + ONSET.margin[this.level], h.tail + ONSET.tailMargin)) return;
+    if (avg <= Math.max(this.floor(h.med) + ONSET.margin[this.level], h.tail + ONSET.tailMargin)) return;
     if (!Number.isNaN(this.callerLevel) && cleanDb(avg, h.med) < this.callerLevel - DIRECTED_GATE_DB) return;
     while (this.falsePauses.length && this.falsePauses[0]! < now - FALSE_PAUSE_WINDOW_MS) this.falsePauses.shift();
     if (this.falsePauses.length >= FALSE_PAUSE_LIMIT) return;   // repeating noise: wait for words

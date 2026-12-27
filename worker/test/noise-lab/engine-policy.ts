@@ -36,7 +36,7 @@ export function enginePolicy(cfg: EngineConfig): Policy {
         },
         commit: (text) => { const u = [carry, text].filter(Boolean).join(' '); carry = ''; lastCommitted = u; io.commit(u); },
         finalize: () => stt?.finalize?.(),
-      }, { lang: cfg.lang, level: cfg.level, patient: cfg.patient, speakerLock: cfg.speakerLock, earlyFinalize: cfg.earlyFinalize ?? true, now: () => io.now() });
+      }, { lang: cfg.lang, level: cfg.level, patient: cfg.patient, speakerLock: cfg.speakerLock, earlyFinalize: cfg.earlyFinalize ?? true, quietLine: process.env.NOISE_LAB_QUIET_LINE === '1', now: () => io.now() });
       const real = globalThis.fetch;
       globalThis.fetch = io.fetch;
       try {
