@@ -2282,7 +2282,17 @@ async function speculativeScenario(mocks) {
     return r;
   };
   try {
-    const offClean = await run(false, clean), onClean = await run(true, clean);
+    // The hold is a fixed 500 ms timer. One that fires well late means the test machine stalled, so that call times the
+    // machine, not the Worker: it is placed again (at most twice; the last result counts whatever it is).
+    const timed = async on => {
+      let r = await run(on, clean);
+      for (let i = 0; i < 2 && r.turns[0]?.hold_ms > 575; i++) {
+        console.log(`  the machine stalled (500 ms hold took ${r.turns[0].hold_ms}): placing the call again`);
+        r = await run(on, clean);
+      }
+      return r;
+    };
+    const offClean = await timed(false), onClean = await timed(true);
     // Where the time went in the speculative run: relay-side stamps from the Worker log (diagnostic only).
     try {
       const log = readFileSync(join(STATE, 'wrangler.log'), 'utf8').split('\n').filter(l => /\[spec\]|first-token|first-chunk-emitted|loadHistory|orders\+products/.test(l));
