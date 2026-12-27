@@ -13,6 +13,7 @@ import { callStartNotice, recordConsent } from '../services/disclosure';
 import { assistantNameOf, getVertical } from '../services/verticals';
 import { dtmfAction, digitsUtterance } from '../services/dtmf';
 import { maxDurationLine, troubleLine } from '../services/voice-language';
+import { conversationOver } from '../services/call-end';
 import { createCallCache, transferKey, type CallCache } from '../services/call-context';
 import { recordCallOutcome } from '../services/metrics';
 import { CallTerminator, VERIFY_MS } from '../telephony/terminator';
@@ -20,7 +21,7 @@ import { bargeInDecision, fixPhoneNumbers, isBackchannel, isBackchannelLow, isDi
 import { TurnTimeline, saveTurnRows, timelineLog, toRow, MAX_HEARD, type HeardInfo, type TurnRowContext } from '../services/turn-timeline';
 import { LineLevel } from '../services/line-level';
 import { withGain } from './audio';
-import { TurnTakingEngine, mulawLevels, wordBoundaryMs } from '../services/turn-taking/engine';
+import { TurnTakingEngine, mulawLevels, offersTimes, wordBoundaryMs } from '../services/turn-taking/engine';
 import { createStt, createTts, missingVoiceSecret, type TtsProvider } from './voice-providers';
 import { DEFAULT_VOICE, isDefaultTuning, isDefaultVoice, resolveTuning, resolveVoiceSettings, sttDiffers, voiceLines, PATIENT_ENDPOINTING_MS, type ResolvedTuning, type VoiceSettings } from '../services/voice-language';
 import { verifyStreamToken, verifyCompactStreamToken } from '../utils/stream-token';
@@ -131,6 +132,8 @@ const CAP_GRACE_MS = 20_000;
 const DEAD_MEDIA_MS = 15_000;
 const AGENT_STUCK_MS = 60_000;
 const GUARD_TICK_MS = 250;
+// sectors.auto_hangup: quiet after our goodbye before the line is closed (the caller may still add something).
+const GOODBYE_GRACE_MS = 2000;
 // Barge-in: a mark acknowledged this long after our clear means the carrier kept playing.
 const PLAYBACK_AFTER_CLEAR_MS = 400;
 
@@ -267,6 +270,9 @@ export class CallRelay extends DurableObject<Env> {
   private quietSince = 0;
   private silencePrompts = 0;
   private hangupWhenDone = false;
+  // sectors.auto_hangup: the caller is done and our goodbye is playing. A sound restarts the wait; a new turn clears it.
+  private autoHangup = false;
+  private saidGoodbye = false;
   // Guards (see MAX_CALL_MS…). endReason: the first reason recorded wins.
   private endReason?: EndReason;
   private finalized = false;
@@ -332,6 +338,8 @@ export class CallRelay extends DurableObject<Env> {
   private speculative = false;
   // sectors.ducking: a sound lowers the reply's volume instead of silencing it while the engine decides.
   private ducking = false;
+  // sectors.short_answers: "book it", "no" or a name counts while the reply asks something or offers times.
+  private shortAnswers = false;
   private spec?: Speculation;
 
   private get ttsProvider(): TtsProvider {
@@ -442,6 +450,11 @@ export class CallRelay extends DurableObject<Env> {
         const playing = this.playHead?.chunk;
         return !!this.active?.chunks.some(c => !c.filler && (c.played || c === playing) && c.text.includes('?'));
       },
+      heardOffer: () => {
+        const playing = this.playHead?.chunk;
+        const t = this.active?.chunks.filter(c => !c.filler && (c.played || c === playing)).map(c => c.text).join(' ') ?? '';
+        return offersTimes(t);
+      },
       // "May I have the name, and whether you've visited before?": a short answer may be only half of it.
       askedMany: () => {
         const playing = this.playHead?.chunk;
@@ -462,6 +475,7 @@ export class CallRelay extends DurableObject<Env> {
       earlyFinalize: this.env.ENGINE_EARLY_FINALIZE !== '0',
       level: this.tuning.interruption,
       patient: this.tuning.endpointing === 'patient',
+      shortAnswers: this.shortAnswers,
       now: () => Date.now(),
     });
   }
@@ -620,6 +634,8 @@ export class CallRelay extends DurableObject<Env> {
     this.tuning = next;
     this.speculative = !!meta?.speculativeStart;
     this.ducking = !!meta?.ducking;
+    this.autoHangup = !!meta?.autoHangup;
+    this.shortAnswers = !!meta?.shortAnswers;
     if (rateChanged) this.tts = undefined;   // recreated lazily at the new speed
     const gen = this.sttGen;
     applyVoice();
@@ -679,6 +695,7 @@ export class CallRelay extends DurableObject<Env> {
     const now = Date.now();
     const turn = this.active;
     const first = !!turn && !turn.closed;
+    this.saidGoodbye = false;
     if (turn && !turn.closed) {
       turn.closed = true;
       turn.cutOff = this.partlyHeard();
@@ -1082,6 +1099,7 @@ export class CallRelay extends DurableObject<Env> {
     const utterance = joinUtterances(this.carryOver, text);
     this.carryOver = '';
 
+    this.saidGoodbye = false;
     const turn = this.startTurn(false);
     const { signal } = turn.abort;
     if (spec) {
@@ -1195,6 +1213,10 @@ export class CallRelay extends DurableObject<Env> {
       clearInterval(watchdog);
       await chunkChain;
       if (this.cache.endCall) this.endCallWhenDone = true;
+      if (this.autoHangup && turn.committed && !turn.closed) {
+        this.saidGoodbye = conversationOver(utterance, turn.chunks.filter(c => !c.filler).map(c => c.text).join(' '), this.voice.language,
+          this.cache.history.at(-3)?.content);   // ...what we said before their last words
+      }
       if (this.cache.transferTo && !this.endStreamWhenDone) {
         await this.env.CACHE.put(transferKey(this.callSid), this.cache.transferTo, { expirationTtl: 600 });
         this.endStreamWhenDone = true;
@@ -1440,6 +1462,7 @@ export class CallRelay extends DurableObject<Env> {
       this.hangUp('silence', 'caller silent');
       return;
     }
+    if (this.saidGoodbye && now - this.quietSince >= GOODBYE_GRACE_MS) return this.hangUp('agent_hangup', 'conversation over');
     if (now - this.quietSince < (this.silencePrompts === 0 ? g.promptMs : g.hangupMs)) return;
     this.quietSince = now;
     if (this.silencePrompts++ < 2) {

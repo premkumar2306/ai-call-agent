@@ -12,6 +12,7 @@ Every end path in `call-relay.ts` funnels into `hangUp(reason)` (~l.976), which 
 | Our trigger | Code | What the carrier does next (needs after-stream to fire) |
 |---|---|---|
 | Agent goodbye (`endCall`) | `hangUp('agent_hangup')` | close WS → fetch `/…/after-stream` |
+| Conversation over (`sectors.auto_hangup`): caller done, goodbye played, 2 s quiet | `hangUp('agent_hangup')` | close WS → fetch `/…/after-stream` |
 | Silence / max-duration / dead-media guards | `guardTick` → `hangUp(...)`; DO `alarm()` backstop | same |
 | Transfer | `hangUp('transfer')`; staff number in KV `transferKey(callSid)` | after-stream returns Dial / `200` (Connect applet) |
 | Caller hangs up | carrier sends `stop` or closes WS → `finalize('caller_hangup')` | carrier ends the leg itself; nothing for us to do |
